@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>YUAN作 · 预览</title>
+<style>
+  :root {
+    --bg: #05060f;
+    --ink: #e8eefc;
+    --muted: #8b97b8;
+    --cyan: #22d3ee;
+    --violet: #8b5cf6;
+    --indigo: #818cf8;
+    --pink: #f472b6;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --red: #fb7185;
+    --glass: rgba(18, 24, 46, .58);
+    --stroke: rgba(125, 150, 255, .16);
+    --stroke-strong: rgba(139, 150, 255, .38);
+    --grad: linear-gradient(135deg, #22d3ee 0%, #818cf8 48%, #c084fc 100%);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink); font-size: 14px;
+    font-family: "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    overflow-x: hidden;
+  }
+  /* ============ 背景：极光 + 网格 ============ */
+  .aurora {
+    position: fixed; inset: -20%; z-index: -2; pointer-events: none;
+    background:
+      radial-gradient(42% 38% at 14% 12%, rgba(34, 211, 238, .20), transparent 62%),
+      radial-gradient(38% 36% at 86% 10%, rgba(139, 92, 246, .24), transparent 62%),
+      radial-gradient(40% 40% at 74% 92%, rgba(244, 114, 182, .15), transparent 62%),
+      radial-gradient(34% 34% at 8% 86%, rgba(52, 211, 153, .12), transparent 62%);
+    filter: blur(10px);
+    animation: drift 20s ease-in-out infinite alternate;
+  }
+  @keyframes drift {
+    from { transform: scale(1) translate(0, 0); }
+    to { transform: scale(1.14) translate(-2.5%, 2%); }
+  }
+  .grid-bg {
+    position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background-image:
+      linear-gradient(rgba(125, 150, 255, .055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(125, 150, 255, .055) 1px, transparent 1px);
+    background-size: 46px 46px;
+    -webkit-mask-image: radial-gradient(ellipse at 50% 26%, #000 22%, transparent 78%);
+    mask-image: radial-gradient(ellipse at 50% 26%, #000 22%, transparent 78%);
+  }
+
+  /* ============ 顶栏 + 胶囊 Dock ============ */
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    display: flex; align-items: center; gap: 16px;
+    padding: 12px 24px;
+    background: rgba(7, 10, 22, .72);
+    backdrop-filter: blur(18px) saturate(150%);
+    border-bottom: 1px solid rgba(125, 150, 255, .10);
+  }
+  .logo { display: flex; align-items: center; gap: 10px; min-width: 150px; }
+  .logo-mark {
+    width: 34px; height: 34px; border-radius: 11px;
+    display: grid; place-items: center;
+    font-weight: 800; font-size: 16px; color: #060814;
+    background: var(--grad);
+    box-shadow: 0 0 22px rgba(99, 102, 241, .55), inset 0 1px 0 rgba(255, 255, 255, .45);
+    animation: breathe 4.5s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    0%, 100% { box-shadow: 0 0 18px rgba(99, 102, 241, .45), inset 0 1px 0 rgba(255,255,255,.45); }
+    50% { box-shadow: 0 0 30px rgba(34, 211, 238, .65), inset 0 1px 0 rgba(255,255,255,.45); }
+  }
+  .logo-text { font-size: 17px; font-weight: 700; letter-spacing: 1px; }
+  .logo-text b { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  .dock-wrap { flex: 1; display: flex; justify-content: center; }
+  .dock {
+    position: relative; display: flex; gap: 4px; padding: 5px;
+    border-radius: 18px;
+    background: rgba(13, 18, 38, .78);
+    border: 1px solid var(--stroke);
+    box-shadow: 0 14px 44px rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .05);
+  }
+  .dock-indicator {
+    position: absolute; top: 5px; bottom: 5px; left: 0; width: 60px;
+    border-radius: 13px;
+    background: linear-gradient(135deg, rgba(34, 211, 238, .26), rgba(139, 92, 246, .38));
+    border: 1px solid rgba(150, 160, 255, .48);
+    box-shadow: 0 0 22px rgba(99, 102, 241, .5), inset 0 1px 0 rgba(255, 255, 255, .12);
+    transition: transform .38s cubic-bezier(.22, .8, .28, 1), width .38s cubic-bezier(.22, .8, .28, 1);
+  }
+  .dock-btn {
+    position: relative; z-index: 1;
+    display: flex; align-items: center; gap: 7px;
+    padding: 9px 17px; border: 0; border-radius: 13px;
+    background: transparent; color: var(--muted);
+    font-size: 14px; font-weight: 500; cursor: pointer; white-space: nowrap;
+    transition: color .25s, transform .2s;
+  }
+  .dock-btn svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .dock-btn:hover { color: #dbeafe; }
+  .dock-btn.active { color: #fff; }
+  .dock-btn.active svg { filter: drop-shadow(0 0 6px rgba(34, 211, 238, .8)); }
+  .dock-btn:active { transform: scale(.96); }
+
+  .util-nav { display: flex; gap: 6px; align-items: center; }
+  .util-btn {
+    display: flex; align-items: center; gap: 6px;
+    padding: 7px 12px; border-radius: 11px;
+    border: 1px solid transparent; background: transparent;
+    color: var(--muted); font-size: 13px; cursor: pointer;
+    transition: all .22s;
+  }
+  .util-btn svg { width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  .util-btn:hover { color: var(--ink); background: rgba(125, 150, 255, .08); }
+  .util-btn.active { color: #a5f3fc; background: rgba(34, 211, 238, .12); border-color: rgba(34, 211, 238, .35); box-shadow: 0 0 16px rgba(34, 211, 238, .22); }
+  .sse-badge {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 10px; border-radius: 20px;
+    background: rgba(52, 211, 153, .10); border: 1px solid rgba(52, 211, 153, .32);
+    font-size: 11px; color: #6ee7b7; letter-spacing: .4px;
+  }
+  .sse-badge i { width: 7px; height: 7px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); animation: pulse 1.8s infinite; }
+  @keyframes pulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: .45; transform: scale(.82); } }
+
+  /* ============ 主区 ============ */
+  .main { max-width: 1280px; margin: 0 auto; padding: 26px 28px 30px; }
+  .page-head { display: flex; align-items: baseline; gap: 12px; margin: 0 0 18px; }
+  .page-title { font-size: 21px; font-weight: 700; margin: 0; letter-spacing: .5px; }
+  .page-sub { color: var(--muted); font-size: 12px; letter-spacing: .5px; }
+  .tab { display: none; }
+  .tab.active { display: block; animation: tabIn .5s cubic-bezier(.22, .8, .28, 1); }
+  @keyframes tabIn { from { opacity: 0; transform: translateY(16px) scale(.992); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+
+  .panel {
+    position: relative;
+    background: linear-gradient(180deg, rgba(20, 27, 52, .68), rgba(13, 17, 34, .62));
+    backdrop-filter: blur(16px) saturate(140%);
+    border: 1px solid var(--stroke);
+    border-radius: 18px; padding: 18px 20px; margin-bottom: 16px;
+    box-shadow: 0 14px 44px rgba(0, 0, 0, .35);
+    transition: border-color .3s, box-shadow .3s;
+  }
+  .panel:hover { border-color: rgba(125, 150, 255, .26); }
+  .panel::before {
+    content: ""; position: absolute; inset: 0 0 auto 0; height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(34, 211, 238, .55), rgba(139, 92, 246, .55), transparent);
+    opacity: .55; border-radius: 18px 18px 0 0;
+  }
+  .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .link { color: var(--cyan); cursor: pointer; }
+
+  /* 选择器胶囊 */
+  .selector { display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    background: linear-gradient(180deg, rgba(20, 27, 52, .68), rgba(13, 17, 34, .62));
+    border: 1px solid var(--stroke); border-radius: 14px; padding: 10px 14px; margin-bottom: 14px; }
+  .pick {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 6px 13px; border-radius: 10px;
+    background: rgba(8, 12, 26, .8); border: 1px solid var(--stroke-strong);
+    font-size: 13px; cursor: pointer; transition: all .2s;
+  }
+  .pick:hover { border-color: var(--cyan); box-shadow: 0 0 14px rgba(34, 211, 238, .25); }
+  .pick .caret { color: var(--muted); font-size: 9px; }
+  .pick b { font-weight: 600; }
+
+  /* 徽标 chips */
+  .tag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px;
+    font-size: 11.5px; line-height: 19px; margin: 2px 5px 2px 0; white-space: nowrap;
+    border: 1px solid transparent; letter-spacing: .2px; }
+  .tag::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: currentColor; box-shadow: 0 0 6px currentColor; }
+  .tag.green { color: #6ee7b7; background: rgba(52, 211, 153, .10); border-color: rgba(52, 211, 153, .35); }
+  .tag.blue { color: #7dd3fc; background: rgba(56, 189, 248, .10); border-color: rgba(56, 189, 248, .38); }
+  .tag.violet { color: #c4b5fd; background: rgba(139, 92, 246, .14); border-color: rgba(139, 92, 246, .42); }
+  .tag.gray { color: #9aa6c4; background: rgba(139, 148, 180, .10); border-color: rgba(139, 148, 180, .32); }
+  .tag.orange { color: #fcd34d; background: rgba(251, 191, 36, .10); border-color: rgba(251, 191, 36, .36); }
+  .tag.red { color: #fda4af; background: rgba(251, 113, 133, .12); border-color: rgba(251, 113, 133, .4); }
+
+  /* 按钮 */
+  .btn { display: inline-flex; align-items: center; gap: 6px; padding: 7px 15px; border-radius: 11px; font-size: 13px;
+    cursor: pointer; border: 1px solid var(--stroke); background: rgba(20, 27, 52, .7); color: var(--ink);
+    transition: all .22s; user-select: none; }
+  .btn:hover { border-color: var(--stroke-strong); transform: translateY(-1px); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+  .btn:active { transform: translateY(0) scale(.97); }
+  .btn.primary { background: var(--grad); border: 0; color: #05070f; font-weight: 700;
+    box-shadow: 0 6px 22px rgba(99, 102, 241, .45); }
+  .btn.primary:hover { box-shadow: 0 8px 30px rgba(34, 211, 238, .55); }
+  .btn.success { background: linear-gradient(135deg, #34d399, #10b981); border: 0; color: #04120c; font-weight: 700; box-shadow: 0 6px 20px rgba(16, 185, 129, .35); }
+  .btn.small { padding: 4px 11px; font-size: 12px; border-radius: 9px; }
+  .btn.ghost { background: transparent; border-color: transparent; color: var(--cyan); padding: 3px 8px; }
+  .btn.ghost:hover { background: rgba(34, 211, 238, .08); box-shadow: none; }
+  .btn.disabled { opacity: .4; cursor: not-allowed; transform: none !important; box-shadow: none !important; }
+
+  /* 输入 */
+  .input { background: rgba(7, 11, 24, .8); border: 1px solid var(--stroke); color: var(--ink); border-radius: 10px;
+    padding: 7px 11px; font-size: 13px; outline: none; transition: border-color .2s, box-shadow .2s; font-family: inherit; }
+  .input:focus { border-color: rgba(34, 211, 238, .55); box-shadow: 0 0 0 3px rgba(34, 211, 238, .12); }
+  .textarea { width: 100%; background: rgba(7, 11, 24, .8); border: 1px solid var(--stroke); color: var(--ink);
+    border-radius: 14px; padding: 14px 16px; font-size: 14px; line-height: 1.85; resize: vertical;
+    font-family: inherit; outline: none; transition: border-color .2s, box-shadow .2s; }
+  .textarea:focus { border-color: rgba(34, 211, 238, .5); box-shadow: 0 0 0 3px rgba(34, 211, 238, .1); }
+
+  /* 表格 */
+  table { width: 100%; border-collapse: separate; border-spacing: 0; margin-top: 8px; }
+  th { text-align: left; color: var(--muted); font-weight: 500; font-size: 11.5px; letter-spacing: .8px; text-transform: uppercase;
+    padding: 9px 12px; background: rgba(13, 18, 38, .55); border-bottom: 1px solid var(--stroke); }
+  th:first-child { border-radius: 10px 0 0 10px; }
+  th:last-child { border-radius: 0 10px 10px 0; }
+  td { padding: 11px 12px; border-bottom: 1px solid rgba(125, 150, 255, .07); vertical-align: middle; font-size: 13px; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr { transition: background .2s; }
+  tbody tr:hover { background: rgba(125, 150, 255, .055); }
+
+  /* 数字 KPI */
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 14px; margin-bottom: 18px; }
+  .kpi { position: relative; overflow: hidden; background: linear-gradient(180deg, rgba(20, 27, 52, .72), rgba(13, 17, 34, .66));
+    border: 1px solid var(--stroke); border-radius: 16px; padding: 16px 18px; transition: transform .25s, border-color .25s, box-shadow .25s; }
+  .kpi:hover { transform: translateY(-3px); border-color: rgba(125, 150, 255, .32); box-shadow: 0 14px 34px rgba(0, 0, 0, .4); }
+  .kpi::after { content: ""; position: absolute; right: -24px; top: -24px; width: 84px; height: 84px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(99, 102, 241, .35), transparent 70%); filter: blur(4px); }
+  .kpi .label { color: var(--muted); font-size: 12px; letter-spacing: .6px; }
+  .kpi .value { font-family: ui-monospace, Consolas, monospace; font-size: 30px; font-weight: 700; margin-top: 6px;
+    background: linear-gradient(90deg, #67e8f9, #a78bfa); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+  /* 图片卡片网格（图 tab） */
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 14px; }
+  .img-card { background: linear-gradient(180deg, rgba(20, 27, 52, .72), rgba(13, 17, 34, .66));
+    border: 1px solid var(--stroke); border-radius: 16px; padding: 12px;
+    transition: transform .28s cubic-bezier(.22, .8, .28, 1), border-color .28s, box-shadow .28s; }
+  .img-card:hover { transform: translateY(-5px); border-color: rgba(139, 150, 255, .45); box-shadow: 0 18px 40px rgba(0, 0, 0, .45), 0 0 24px rgba(99, 102, 241, .18); }
+  .thumb { aspect-ratio: 9 / 16; border-radius: 12px; margin: 9px 0; display: grid; place-items: center;
+    color: rgba(255, 255, 255, .75); font-size: 12px; letter-spacing: 1px;
+    background: linear-gradient(135deg, #0e1b3a 0%, #3b2a6e 48%, #641f4f 100%);
+    background-size: 200% 200%; animation: shift 7s ease infinite; position: relative; overflow: hidden; }
+  @keyframes shift { 0%, 100% { background-position: 0% 0%; } 50% { background-position: 100% 100%; } }
+  .thumb::after { content: ""; position: absolute; inset: 0; background: radial-gradient(60% 40% at 70% 20%, rgba(255,255,255,.16), transparent 70%); }
+  .thumb.off { background: rgba(7, 11, 24, .7); border: 1px dashed rgba(125, 150, 255, .28); animation: none; color: var(--muted); }
+  .thumb.off::after { display: none; }
+
+  /* 成片播放器占位 */
+  .video-box { width: 100%; max-width: 240px; aspect-ratio: 9 / 16; margin-top: 10px;
+    border-radius: 16px; border: 1px solid rgba(139, 150, 255, .35);
+    background: linear-gradient(160deg, #0e1b3a, #3b2a6e 55%, #111726);
+    display: grid; place-items: center; position: relative; overflow: hidden;
+    box-shadow: 0 14px 40px rgba(0, 0, 0, .5), 0 0 34px rgba(99, 102, 241, .25); }
+  .video-box .play { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center;
+    background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .35); color: #fff; font-size: 19px;
+    backdrop-filter: blur(6px); box-shadow: 0 0 24px rgba(34, 211, 238, .5); }
+  .video-box .sub { position: absolute; bottom: 20px; left: 0; right: 0; text-align: center; color: #fff; font-size: 12px; text-shadow: 0 1px 3px #000; }
+  .video-box .time { position: absolute; bottom: 7px; right: 10px; font-size: 11px; color: rgba(255, 255, 255, .7); font-family: ui-monospace, monospace; }
+  .video-box .bar { position: absolute; left: 10px; right: 10px; bottom: 22px; height: 3px; border-radius: 2px;
+    background: rgba(255, 255, 255, .18); overflow: hidden; }
+  .video-box .bar i { display: block; width: 38%; height: 100%; background: var(--grad); animation: scan 3.5s ease-in-out infinite alternate; }
+  @keyframes scan { from { width: 18%; } to { width: 72%; } }
+
+  /* 一条龙 流程管线 */
+  .flow { display: flex; align-items: center; gap: 0; flex-wrap: wrap; margin: 6px 0 4px; }
+  .flow-node { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: 999px;
+    background: rgba(13, 18, 38, .75); border: 1px solid var(--stroke-strong); font-size: 12.5px; }
+  .flow-node i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); box-shadow: 0 0 8px var(--green); }
+  .flow-node.pending i { background: var(--muted); box-shadow: none; }
+  .flow-edge { flex: 1; min-width: 26px; height: 2px; background: linear-gradient(90deg, rgba(34, 211, 238, .5), rgba(139, 92, 246, .5));
+    position: relative; overflow: hidden; }
+  .flow-edge::after { content: ""; position: absolute; top: 0; left: -30%; width: 30%; height: 100%;
+    background: linear-gradient(90deg, transparent, #fff, transparent); animation: flow 2.2s linear infinite; }
+  @keyframes flow { to { left: 100%; } }
+
+  /* 审批条 */
+  .approval { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 11px 14px; margin-top: 10px; border-radius: 12px;
+    background: rgba(139, 92, 246, .10); border: 1px solid rgba(139, 92, 246, .38); }
+  .approval.warn { background: rgba(251, 191, 36, .08); border-color: rgba(251, 191, 36, .35); }
+
+  /* 运行轨迹 step */
+  .step { border-left: 2px solid rgba(139, 150, 255, .3); padding: 3px 0 10px 12px; margin-left: 6px; }
+  .step .k { color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; }
+
+  /* 试听条 */
+  .audio-pill { display: inline-flex; align-items: center; gap: 7px; padding: 4px 11px; border-radius: 999px;
+    background: rgba(7, 11, 24, .8); border: 1px solid var(--stroke); font-size: 12px; color: var(--muted); }
+  .audio-pill .wave { display: inline-flex; gap: 2px; align-items: flex-end; height: 12px; }
+  .audio-pill .wave i { width: 2px; background: linear-gradient(180deg, var(--cyan), var(--violet)); border-radius: 1px; animation: wave 1.1s ease-in-out infinite; }
+  .audio-pill .wave i:nth-child(1) { height: 5px; animation-delay: 0s; }
+  .audio-pill .wave i:nth-child(2) { height: 11px; animation-delay: .15s; }
+  .audio-pill .wave i:nth-child(3) { height: 7px; animation-delay: .3s; }
+  .audio-pill .wave i:nth-child(4) { height: 10px; animation-delay: .45s; }
+  .audio-pill .wave i:nth-child(5) { height: 6px; animation-delay: .6s; }
+  @keyframes wave { 0%, 100% { transform: scaleY(.5); } 50% { transform: scaleY(1); } }
+
+  .field { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+  .switch { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .switch i { width: 36px; height: 19px; border-radius: 10px; background: var(--grad); position: relative; display: inline-block;
+    box-shadow: 0 0 12px rgba(99, 102, 241, .5); }
+  .switch i::after { content: ""; position: absolute; right: 2px; top: 2px; width: 15px; height: 15px; border-radius: 50%; background: #fff; }
+
+  .footer-note { text-align: center; color: var(--muted); font-size: 12px; padding: 22px 0 8px; letter-spacing: .5px; }
+  @media (max-width: 1100px) {
+    .topbar { flex-wrap: wrap; }
+    .dock-wrap { order: 3; flex-basis: 100%; overflow-x: auto; justify-content: flex-start; }
+  }
+
+  /* ============ 未来感增强层 ============ */
+  @property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+  #stars { position: fixed; inset: 0; z-index: -1; pointer-events: none; }
+  .beams { position: fixed; inset: 0; z-index: -1; pointer-events: none; overflow: hidden; }
+  .beams i { position: absolute; top: -40%; width: 1px; height: 34%;
+    background: linear-gradient(180deg, transparent, rgba(103, 232, 249, .55), rgba(139, 92, 246, .35), transparent);
+    filter: drop-shadow(0 0 6px rgba(103, 232, 249, .6));
+    animation: beam 11s linear infinite; }
+  .beams i:nth-child(1) { left: 14%; animation-delay: 0s; }
+  .beams i:nth-child(2) { left: 38%; animation-delay: 3.2s; opacity: .6; }
+  .beams i:nth-child(3) { left: 66%; animation-delay: 6s; opacity: .75; }
+  .beams i:nth-child(4) { left: 88%; animation-delay: 1.6s; opacity: .5; }
+  @keyframes beam { to { transform: translateY(440vh); } }
+  .spot { position: fixed; inset: 0; z-index: -1; pointer-events: none;
+    background: radial-gradient(560px circle at var(--spot-x, 50%) var(--spot-y, 18%), rgba(56, 189, 248, .11), transparent 65%); }
+  .scanlines { position: fixed; inset: 0; z-index: 99; pointer-events: none; opacity: .05; mix-blend-mode: overlay;
+    background: repeating-linear-gradient(0deg, rgba(255, 255, 255, .6) 0 1px, transparent 1px 3px); }
+
+  /* HUD 状态条 */
+  .hud-strip { position: sticky; top: 59px; z-index: 48; display: flex; align-items: center; gap: 18px;
+    padding: 5px 26px; font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; letter-spacing: 1.4px;
+    color: #6b7aa3; background: rgba(6, 9, 20, .78); backdrop-filter: blur(12px);
+    border-bottom: 1px solid rgba(125, 150, 255, .08); white-space: nowrap; overflow: hidden; }
+  .hud-item { display: inline-flex; align-items: center; gap: 6px; }
+  .hud-item b { color: #a5b4fc; font-weight: 600; }
+  .hud-item i { width: 5px; height: 5px; border-radius: 50%; background: var(--green); box-shadow: 0 0 7px var(--green); animation: pulse 1.8s infinite; }
+  .hud-item.ticker { margin-left: auto; color: #4b5a82; opacity: .8; }
+
+  /* 全息标题 */
+  .page-title {
+    background: linear-gradient(90deg, #e0f2fe, #a5b4fc 30%, #67e8f9 55%, #c4b5fd 78%, #e0f2fe);
+    background-size: 300% 100%;
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: holo 7s linear infinite;
+    filter: drop-shadow(0 0 16px rgba(99, 102, 241, .35));
+  }
+  @keyframes holo { to { background-position: 300% 0; } }
+  .page-sub { font-family: ui-monospace, Consolas, monospace; letter-spacing: 1.2px; }
+
+  /* 面板 HUD 角标 + 扫描 */
+  .panel::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: 18px;
+    background:
+      linear-gradient(#67e8f9, #67e8f9) left top / 16px 1.5px no-repeat,
+      linear-gradient(#67e8f9, #67e8f9) left top / 1.5px 16px no-repeat,
+      linear-gradient(#a78bfa, #a78bfa) right bottom / 16px 1.5px no-repeat,
+      linear-gradient(#a78bfa, #a78bfa) right bottom / 1.5px 16px no-repeat;
+    opacity: .75;
+  }
+  .panel { overflow: hidden; }
+
+  /* KPI 旋转能量边框 */
+  .kpi {
+    border: 1px solid transparent;
+    background:
+      linear-gradient(180deg, rgba(20, 27, 52, .88), rgba(13, 17, 34, .82)) padding-box,
+      conic-gradient(from var(--ang), rgba(34, 211, 238, .6), rgba(139, 92, 246, .55), rgba(244, 114, 182, .45), rgba(34, 211, 238, .6)) border-box;
+    animation: spin-ang 7s linear infinite;
+  }
+  @keyframes spin-ang { to { --ang: 360deg; } }
+  .kpi .value { text-shadow: 0 0 22px rgba(103, 232, 249, .25); }
+  .kpi .value b { font-weight: 700; }
+
+  /* Dock 能量光晕 + 选中扫描 */
+  .dock-wrap { position: relative; }
+  .dock::before { content: ""; position: absolute; inset: -20px -34px; z-index: -1; pointer-events: none;
+    background: radial-gradient(55% 90% at 50% 50%, rgba(99, 102, 241, .32), transparent 72%); filter: blur(14px); }
+  .dock-indicator { overflow: hidden; }
+  .dock-indicator::after { content: ""; position: absolute; inset: 0;
+    background: linear-gradient(115deg, transparent 30%, rgba(255, 255, 255, .28) 50%, transparent 70%);
+    transform: translateX(-100%); animation: sheen 2.8s ease-in-out infinite; }
+  @keyframes sheen { 0%, 55% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+  .dock-btn.active { text-shadow: 0 0 12px rgba(165, 180, 252, .7); }
+
+  /* 科技切角主按钮 */
+  .btn.primary {
+    border-radius: 4px;
+    clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+    filter: drop-shadow(0 4px 16px rgba(99, 102, 241, .45));
+  }
+  .btn.primary:hover { filter: drop-shadow(0 4px 22px rgba(34, 211, 238, .6)); box-shadow: none; }
+
+  /* 图片卡片切角 HUD */
+  .img-card { position: relative; }
+  .img-card::before { content: ""; position: absolute; left: 12px; top: 10px; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--cyan); box-shadow: 0 0 8px var(--cyan); opacity: 0; transition: opacity .3s; }
+  .img-card:hover::before { opacity: 1; }
+
+  /* 流水线节点脉冲边框 */
+  .flow-node { box-shadow: inset 0 0 12px rgba(99, 102, 241, .16), 0 0 12px rgba(52, 211, 153, .12); }
+  .flow-node i { animation: pulse 1.6s infinite; }
+  .flow-node.pending { box-shadow: none; }
+
+  /* 总览数字滚动 */
+  .kpi .value { font-variant-numeric: tabular-nums; }
+
+  @media (max-width: 1100px) {
+    .hud-strip { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="aurora"></div>
+<div class="grid-bg"></div>
+<canvas id="stars"></canvas>
+<div class="beams"><i></i><i></i><i></i><i></i></div>
+<div class="spot" id="spot"></div>
+<div class="scanlines"></div>
+
+<header class="topbar">
+  <div class="logo">
+    <div class="logo-mark">元</div>
+    <div class="logo-text">YUAN<b>作</b></div>
+  </div>
+
+  <div class="dock-wrap">
+    <nav class="dock" id="dock">
+      <div class="dock-indicator" id="dockIndicator"></div>
+      <button class="dock-btn active" data-tab="text">
+        <svg viewBox="0 0 24 24"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M8 7.5h8M8 11h6"/></svg>文
+      </button>
+      <button class="dock-btn" data-tab="audio">
+        <svg viewBox="0 0 24 24"><path d="M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2"/></svg>声
+      </button>
+      <button class="dock-btn" data-tab="image">
+        <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M21 16l-5-5-8 8"/></svg>图
+      </button>
+      <button class="dock-btn" data-tab="result">
+        <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z" fill="currentColor" stroke="none"/></svg>大结果
+      </button>
+      <button class="dock-btn" data-tab="pipeline">
+        <svg viewBox="0 0 24 24"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></svg>一条龙
+      </button>
+    </nav>
+  </div>
+
+  <div class="util-nav">
+    <button class="util-btn" data-tab="runs">
+      <svg viewBox="0 0 24 24"><path d="M3 12h4l2-6 4 12 2-6h6"/></svg>轨迹
+    </button>
+    <button class="util-btn" data-tab="costs">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v10M9.5 9.6c.6-.9 1.5-1.3 2.5-1.3 1.6 0 2.6.9 2.6 2.1 0 2.8-5.2 1.3-5.2 4 0 1.2 1 2.1 2.6 2.1 1 0 1.9-.4 2.5-1.3"/></svg>费用
+    </button>
+    <button class="util-btn" data-tab="overview">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>总览
+    </button>
+    <div class="sse-badge"><i></i>SSE</div>
+  </div>
+</header>
+
+<div class="hud-strip">
+  <span class="hud-item"><i></i> SYS ONLINE</span>
+  <span class="hud-item">CORE <b>YUAN作 v2.0</b></span>
+  <span class="hud-item">AGENTS <b>8</b></span>
+  <span class="hud-item">PIPELINE <b>STANDBY</b></span>
+  <span class="hud-item">DUAL ENGINE <b>LOCAL + CLOUD</b></span>
+  <span class="hud-item">BUDGET GUARD <b>ACTIVE</b></span>
+  <span class="hud-item ticker">// TEXT → TTS → IMAGE → VIDEO → COMPOSE // 章≠集 解耦架构 // SSE LINKED</span>
+</div>
+
+<main class="main">
+  <!-- ======================= 文 · 章节 ======================= -->
+  <section class="tab active" id="tab-text">
+    <div class="page-head"><h2 class="page-title">文 · 章节</h2><span class="page-sub">TEXT MODULE · 以章为单位 · 一章可对应多集</span></div>
+
+    <div class="panel">
+      <div class="row">
+        <span class="muted">当前章节</span>
+        <span class="pick"><b>ch01 · 第一章 雨夜重逢</b><span class="muted">2140 字</span><span class="caret">▼</span></span>
+        <span class="btn primary small">＋ 新建章</span>
+        <span class="muted">章属于项目，不属于某一集；分镜生成时再选择归属集</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="row" style="margin-bottom: 10px">
+        <input class="input" style="width: 240px" value="第一章 雨夜重逢" />
+        <span class="pick"><b>定稿</b><span class="caret">▼</span></span>
+        <span class="btn primary small">保存</span>
+        <span class="btn small">续写 / 完善正文</span>
+        <span class="muted" style="margin-left: 6px">已用于：</span>
+        <span class="tag blue">ep01</span><span class="tag blue">ep02</span>
+        <span class="muted">（一章拆成两集）</span>
+      </div>
+      <textarea class="textarea" rows="8">雨下得很大。男主站在便利店门口，看着街对面那把蓝色的伞。
+“怎么会在这里遇到她？”他低声说。
+三年了，他以为自己再也不会见到她……</textarea>
+    </div>
+
+    <div class="panel">
+      <div class="row" style="margin-bottom: 10px"><strong>由本章生成分镜 → 归属分集</strong></div>
+      <div class="row">
+        <input class="input" style="width: 170px" placeholder="归属集（留空自动 epNN）" value="ep03" />
+        <input class="input" style="width: 190px" placeholder="分集概要" value="雨夜重逢·上" />
+        <input class="input" style="width: 86px" value="1" title="part_no 段号" />
+        <input class="input" style="width: 96px" placeholder="正文起(字)" value="0" />
+        <input class="input" style="width: 96px" placeholder="正文止(字)" value="1100" />
+        <span class="btn primary">生成分镜</span>
+      </div>
+      <div class="muted" style="margin-top: 8px">一章可不等于一集：拆多集用不同段号 / 片段范围；多章合一集在接口用 chapter_ids 传入多个章节。</div>
+    </div>
+  </section>
+
+  <!-- ======================= 声 · 配音 ======================= -->
+  <section class="tab" id="tab-audio">
+    <div class="page-head"><h2 class="page-title">声 · 配音与时间轴</h2><span class="page-sub">AUDIO MODULE · audio-first 时间轴</span></div>
+
+    <div class="selector">
+      <span class="muted">当前分集</span>
+      <span class="pick"><b>ep01</b><span class="caret">▼</span></span>
+      <span class="tag green">已审核</span>
+      <span class="btn small">刷新</span>
+      <span class="btn primary small">合成整集配音（TTS）</span>
+      <span class="muted">先出配音 → 得到每条台词实际时长 → 供 图 / 大结果 使用</span>
+    </div>
+
+    <div class="panel">
+      <table>
+        <thead><tr><th>#</th><th>镜头</th><th>台词</th><th>时长</th><th>TTS 阶段</th><th>来源（大类·模型）</th><th>试听</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>1</td><td>ep01_sc001</td>
+            <td>[dialogue·男主] 怎么会在这里遇到她？</td><td>3.4s</td>
+            <td><span class="tag green">DONE</span></td>
+            <td><span class="tag green">本地·kokoro</span></td>
+            <td><span class="audio-pill"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span>0:03.4</span></td>
+            <td><span class="btn ghost">重跑</span></td>
+          </tr>
+          <tr>
+            <td>2</td><td>ep01_sc002</td>
+            <td>[dialogue·男主] 三年了……你一直在这座城市。<br /><span class="muted">[narration] 旁白：雨还在下。</span></td><td>4.8s</td>
+            <td><span class="tag green">DONE</span></td>
+            <td><span class="tag blue">外部·doubao-tts-v3</span></td>
+            <td><span class="audio-pill"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span>0:04.8</span></td>
+            <td><span class="btn ghost">重跑</span></td>
+          </tr>
+          <tr>
+            <td>3</td><td>ep01_sc003</td>
+            <td>[inner·男主] 她的伞，还是那把蓝色的。</td><td>2.9s</td>
+            <td><span class="tag green">DONE</span></td>
+            <td><span class="tag gray">测试·fake-tts</span></td>
+            <td><span class="audio-pill"><span class="wave"><i></i><i></i><i></i><i></i><i></i></span>0:02.9</span></td>
+            <td><span class="btn ghost">重跑</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ======================= 图 · 生图 ======================= -->
+  <section class="tab" id="tab-image">
+    <div class="page-head"><h2 class="page-title">图 · 分镜生图</h2><span class="page-sub">IMAGE MODULE · 本地 SDXL / 外部 API 双引擎</span></div>
+
+    <div class="selector">
+      <span class="muted">当前分集</span>
+      <span class="pick"><b>ep01</b><span class="caret">▼</span></span>
+      <span class="tag green">已审核</span>
+      <span class="btn small">刷新</span>
+      <span class="btn primary small">生成整集图片（IMAGE）</span>
+      <span class="muted">换引擎：</span>
+      <span class="pick"><b>默认 chain</b><span class="caret">▼</span></span>
+      <span class="muted">点卡片「重跑」即用所选引擎，旧图归档 history/</span>
+    </div>
+
+    <div class="grid">
+      <div class="img-card">
+        <div class="row" style="justify-content: space-between"><span class="muted">#1 ep01_sc001</span><span class="tag green">DONE</span></div>
+        <div class="thumb">LOCAL · SDXL</div>
+        <div class="muted">young man in black trench coat on a rainy street…</div>
+        <div class="row" style="margin-top: 8px"><span class="tag green">本地·sd_xl_base_1.0 + IPAdapter</span><span class="btn small" style="margin-left:auto">重跑</span></div>
+      </div>
+      <div class="img-card">
+        <div class="row" style="justify-content: space-between"><span class="muted">#2 ep01_sc002</span><span class="tag green">DONE</span></div>
+        <div class="thumb">CLOUD · WANX</div>
+        <div class="muted">wide shot, rainy street at night, neon lights…</div>
+        <div class="row" style="margin-top: 8px"><span class="tag blue">外部·wanx2.1-t2i-turbo</span><span class="btn small" style="margin-left:auto">重跑</span></div>
+      </div>
+      <div class="img-card">
+        <div class="row" style="justify-content: space-between"><span class="muted">#3 ep01_sc003</span><span class="tag green">DONE</span></div>
+        <div class="thumb">LOCAL · SDXL</div>
+        <div class="muted">close up, blue umbrella, rain drops…</div>
+        <div class="row" style="margin-top: 8px"><span class="tag green">本地·sd_xl_base_1.0 + IPAdapter</span><span class="btn small" style="margin-left:auto">重跑</span></div>
+      </div>
+      <div class="img-card">
+        <div class="row" style="justify-content: space-between"><span class="muted">#4 ep01_sc004</span><span class="tag gray">PENDING</span></div>
+        <div class="thumb off">未生成</div>
+        <div class="muted">medium shot, two people facing each other…</div>
+        <div class="row" style="margin-top: 8px"><span class="btn small" style="margin-left:auto">重跑</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= 大结果 ======================= -->
+  <section class="tab" id="tab-result">
+    <div class="page-head"><h2 class="page-title">大结果 · 最终视频</h2><span class="page-sub">VIDEO + COMPOSE · 动态镜头与成片</span></div>
+
+    <div class="selector">
+      <span class="muted">当前分集</span>
+      <span class="pick"><b>ep01</b><span class="caret">▼</span></span>
+      <span class="tag green">已审核</span>
+      <span class="btn small">刷新</span>
+      <span class="btn small">生成动态片段（VIDEO）</span>
+      <span class="btn small">整集合成（COMPOSE）</span>
+      <span class="btn primary small">生成并合成</span>
+      <span class="muted">视频不可用时自动降级 KenBurns</span>
+    </div>
+
+    <div class="panel">
+      <table>
+        <thead><tr><th>#</th><th>镜头</th><th>时长</th><th>视频阶段</th><th>来源（大类·模型）</th><th>操作</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>1</td><td>ep01_sc001</td><td>3.4s</td>
+            <td><span class="tag green">VIDEO:DONE</span><span class="tag green">COMPOSE:DONE</span></td>
+            <td><span class="tag blue">外部·viduq1</span></td><td><span class="btn ghost">重跑</span></td>
+          </tr>
+          <tr>
+            <td>2</td><td>ep01_sc002</td><td>4.8s</td>
+            <td><span class="tag green">VIDEO:DONE</span><span class="tag green">COMPOSE:DONE</span></td>
+            <td><span class="tag green">本地·KenBurns</span></td><td><span class="btn ghost">重跑</span></td>
+          </tr>
+          <tr>
+            <td>3</td><td>ep01_sc003</td><td>2.9s</td>
+            <td><span class="tag green">VIDEO:DONE</span><span class="tag green">COMPOSE:DONE</span></td>
+            <td><span class="tag blue">外部·MiniMax-Hailuo-2.3</span></td><td><span class="btn ghost">重跑</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="panel">
+      <div class="row" style="margin-bottom: 8px"><strong>成片预览</strong><span class="tag green">1080p</span><span class="muted">ep01_1080p.mp4 · 94.6s</span></div>
+      <div class="video-box">
+        <div class="play">▶</div>
+        <div class="bar"><i></i></div>
+        <div class="sub">怎么会在这里遇到她？</div>
+        <div class="time">00:12 / 01:34</div>
+      </div>
+      <div class="muted" style="margin-top: 10px">720p: <span class="link">下载</span> · 字幕: <span class="link">SRT</span></div>
+    </div>
+  </section>
+
+  <!-- ======================= 一条龙 ======================= -->
+  <section class="tab" id="tab-pipeline">
+    <div class="page-head"><h2 class="page-title">一条龙 · 全流程编排</h2><span class="page-sub">ORCHESTRATOR · 文 → 声 → 图 → 大结果</span></div>
+
+    <div class="selector">
+      <span class="muted">当前分集</span>
+      <span class="pick"><b>ep01</b><span class="caret">▼</span></span>
+      <span class="tag green">已审核</span>
+      <span class="btn small">刷新</span>
+      <span class="btn success small disabled">审核通过</span>
+      <span class="btn primary small">一键运行全流程</span>
+      <span class="muted">费用 7.120 / 预算 15.0 元</span>
+    </div>
+
+    <div class="panel">
+      <div class="flow">
+        <div class="flow-node"><i></i>文 · 分镜</div><div class="flow-edge"></div>
+        <div class="flow-node"><i></i>声 · 配音</div><div class="flow-edge"></div>
+        <div class="flow-node"><i></i>图 · 生图</div><div class="flow-edge"></div>
+        <div class="flow-node pending"><i></i>大结果 · 合成</div>
+      </div>
+      <div class="approval">
+        <span class="tag violet">AGENT_ESCALATION</span>
+        <span>ep01_sc005：生图崩脸重试 3 次，建议改用 外部·wanx2.1-t2i-turbo 重跑</span>
+        <span class="btn success small">同意</span><span class="btn small">拒绝</span>
+        <span class="muted" style="margin-left:auto">来源章：</span><span class="tag blue">ch01·第一章 雨夜重逢</span>
+      </div>
+    </div>
+
+    <div class="panel">
+      <table>
+        <thead><tr><th>#</th><th>镜头</th><th>景别 / 运镜</th><th>台词</th><th>时长</th><th>阶段</th><th>来源（大类·模型）</th></tr></thead>
+        <tbody>
+          <tr>
+            <td>1</td><td>ep01_sc001</td><td>medium_shot / slow_pan_right</td>
+            <td>[dialogue·男主] 怎么会在这里遇到她？</td><td>3.4s</td>
+            <td><span class="tag green">TTS:DONE</span><span class="tag green">IMAGE:DONE</span><span class="tag green">VIDEO:DONE</span><span class="tag green">COMPOSE:DONE</span></td>
+            <td>
+              <span class="tag green">tts:本地·kokoro</span><br />
+              <span class="tag green">image:本地·sd_xl_base_1.0 + IPAdapter</span><br />
+              <span class="tag blue">video:外部·viduq1</span>
+            </td>
+          </tr>
+          <tr>
+            <td>2</td><td>ep01_sc002</td><td>wide_shot / zoom_in</td>
+            <td>[dialogue·男主] 三年了……你一直在这座城市。<br /><span class="muted">[narration] 旁白：雨还在下。</span></td><td>4.8s</td>
+            <td><span class="tag green">TTS:DONE</span><span class="tag green">IMAGE:DONE</span><span class="tag green">VIDEO:DONE</span><span class="tag green">COMPOSE:DONE</span></td>
+            <td>
+              <span class="tag blue">tts:外部·doubao-tts-v3</span><br />
+              <span class="tag blue">image:外部·wanx2.1-t2i-turbo</span><br />
+              <span class="tag green">video:本地·KenBurns</span>
+            </td>
+          </tr>
+          <tr>
+            <td>3</td><td>ep01_sc003</td><td>close_up / static</td>
+            <td>[inner·男主] 她的伞，还是那把蓝色的。</td><td>2.9s</td>
+            <td><span class="tag green">TTS:DONE</span><span class="tag green">IMAGE:DONE</span><span class="tag orange">VIDEO:RETRYING</span><span class="tag gray">COMPOSE:PENDING</span></td>
+            <td>
+              <span class="tag gray">tts:测试·fake-tts</span><br />
+              <span class="tag green">image:本地·sd_xl_base_1.0 + IPAdapter</span><br />
+              <span class="tag orange">video:外部·MiniMax-Hailuo-2.3</span>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ======================= 运行轨迹 ======================= -->
+  <section class="tab" id="tab-runs">
+    <div class="page-head"><h2 class="page-title">运行轨迹</h2><span class="page-sub">AGENT RUNS · STEP TRACE</span></div>
+    <div class="panel">
+      <table>
+        <thead><tr><th>Run</th><th>集</th><th>Agent</th><th>阶段</th><th>状态</th><th>步数</th><th>Tokens</th><th>开始时间</th></tr></thead>
+        <tbody>
+          <tr><td>r_9f1a2b3c4d5e</td><td>ep01</td><td>CriticAgent</td><td>TEXT</td><td><span class="tag green">OK</span></td><td>3</td><td>1842 / 210</td><td>2026-12-18T09:12:10Z</td></tr>
+          <tr><td>r_7c8d9e0f1a2b</td><td>ep01</td><td>ArtDirectorAgent</td><td>IMAGE</td><td><span class="tag orange">NEEDS_HUMAN</span></td><td>2</td><td>912 / 96</td><td>2026-12-18T09:14:42Z</td></tr>
+          <tr><td>r_1b2c3d4e5f6a</td><td>ep02</td><td>StoryboardAgent</td><td>TEXT</td><td><span class="tag green">OK</span></td><td>2</td><td>2310 / 1820</td><td>2026-12-18T10:02:00Z</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="panel">
+      <div class="row"><strong>ArtDirectorAgent</strong><span class="muted">r_7c8d9e0f1a2b</span></div>
+      <div class="muted" style="margin-top: 4px; color: #fda4af">错误：ep01_sc005 连续失败 3 次，已升级人工</div>
+      <div class="step" style="margin-top: 12px">
+        <div class="k">#1 · tool_call · character.read</div>
+        <div>{ "name": "男主" } → 角色卡 voice_type=male_young</div>
+      </div>
+      <div class="step">
+        <div class="k">#2 · tool_call · propose_image_plan</div>
+        <div>{ "scene_id": "ep01_sc005", "action": "retry", "reason": "崩脸，建议降参考图权重" } → proposal_id=42</div>
+      </div>
+      <div class="step">
+        <div class="k">#3 · assistant</div>
+        <div>达到最大步数 2 → NEEDS_HUMAN，已创建审批项 ap_3a4b5c6d7e8f</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= 费用报表 ======================= -->
+  <section class="tab" id="tab-costs">
+    <div class="page-head"><h2 class="page-title">费用与防超支</h2><span class="page-sub">COST & BUDGET GUARD</span></div>
+    <div class="panel">
+      <div class="row" style="margin-bottom: 10px"><strong>防超支参数</strong><span class="muted">保存即生效，全部可调</span></div>
+      <div class="row">
+        <span class="field">单集预算(元) <input class="input" style="width: 80px" value="15" /></span>
+        <span class="field">项目预算(元) <input class="input" style="width: 80px" value="500" /></span>
+        <span class="field">告警比例 <input class="input" style="width: 64px" value="0.8" /></span>
+        <span class="field">冗余倍数 <input class="input" style="width: 64px" value="1.2" /></span>
+        <span class="switch"><i></i>超限自动暂停</span>
+        <span class="btn primary small">保存</span>
+      </div>
+      <div class="muted" style="margin-top: 10px">项目 my-anime-drama 已花 18.426 / 500 元，剩余 481.574 元</div>
+    </div>
+    <div class="panel">
+      <div class="row" style="margin-bottom: 6px">
+        <span class="muted">维度</span><span class="pick"><b>阶段</b><span class="caret">▼</span></span>
+        <span class="muted">合计：18.4260 元（本地估算）</span>
+      </div>
+      <table>
+        <thead><tr><th>维度值</th><th>费用 (元)</th><th>调用次数</th></tr></thead>
+        <tbody>
+          <tr><td>IMAGE</td><td>8.4000</td><td>42</td></tr>
+          <tr><td>VIDEO</td><td>7.5000</td><td>15</td></tr>
+          <tr><td>TTS</td><td>2.4800</td><td>36</td></tr>
+          <tr><td>TEXT</td><td>0.0460</td><td>3</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- ======================= 总览 ======================= -->
+  <section class="tab" id="tab-overview">
+    <div class="page-head"><h2 class="page-title">总览</h2><span class="page-sub">OVERVIEW</span></div>
+    <div class="cards">
+      <div class="kpi"><div class="label">任务总数</div><div class="value">3</div></div>
+      <div class="kpi"><div class="label">进行中</div><div class="value">1</div></div>
+      <div class="kpi"><div class="label">待审批</div><div class="value">1</div></div>
+      <div class="kpi"><div class="label">累计费用 (元)</div><div class="value">18.426</div></div>
+      <div class="kpi"><div class="label">API 调用</div><div class="value">96</div></div>
+    </div>
+    <div class="panel">
+      <div class="row" style="margin-bottom: 6px"><strong>最近任务</strong><span class="btn small">刷新</span></div>
+      <table>
+        <thead><tr><th>集</th><th>状态</th><th>阶段</th><th>费用</th><th>更新时间</th></tr></thead>
+        <tbody>
+          <tr><td><span class="link">ep01</span></td><td><span class="tag green">DONE</span></td><td>COMPOSE</td><td>7.120</td><td>2026-12-18T09:40:00Z</td></tr>
+          <tr><td><span class="link">ep02</span></td><td><span class="tag blue">IMAGE_GENERATING</span></td><td>IMAGE</td><td>11.306</td><td>2026-12-18T10:12:00Z</td></tr>
+          <tr><td><span class="link">ep03</span></td><td><span class="tag orange">TEXT_DONE</span></td><td>TEXT</td><td>0.012</td><td>2026-12-18T10:20:00Z</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <div class="footer-note">静态预览（假数据）· 真实应用：agent-video serve → http://127.0.0.1:8000</div>
+</main>
+
+<script>
+  const dock = document.getElementById("dock");
+  const indicator = document.getElementById("dockIndicator");
+  const allBtns = document.querySelectorAll("[data-tab]");
+  const tabs = document.querySelectorAll(".tab");
+
+  function moveIndicator(btn) {
+    if (!btn || !dock.contains(btn)) {
+      indicator.style.opacity = "0";
+      return;
+    }
+    indicator.style.opacity = "1";
+    indicator.style.width = btn.offsetWidth + "px";
+    indicator.style.transform = `translateX(${btn.offsetLeft}px)`;
+  }
+
+  allBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const tab = btn.dataset.tab;
+      allBtns.forEach((b) => b.classList.remove("active"));
+      // dock 主按钮与 util 按钮同名互相同步高亮
+      document.querySelectorAll(`[data-tab="${tab}"]`).forEach((b) => b.classList.add("active"));
+      tabs.forEach((t) => t.classList.remove("active"));
+      const panel = document.getElementById("tab-" + tab);
+      if (panel) panel.classList.add("active");
+      moveIndicator(dock.querySelector(".dock-btn.active"));
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+
+  window.addEventListener("load", () => {
+    moveIndicator(dock.querySelector(".dock-btn.active"));
+    startStars();
+    animateKpis();
+  });
+  window.addEventListener("resize", () => {
+    moveIndicator(dock.querySelector(".dock-btn.active"));
+    resizeStars();
+  });
+
+  // ---------------- 鼠标跟随光斑 ----------------
+  const spot = document.getElementById("spot");
+  document.addEventListener("mousemove", (e) => {
+    spot.style.setProperty("--spot-x", e.clientX + "px");
+    spot.style.setProperty("--spot-y", e.clientY + "px");
+  });
+
+  // ---------------- 星点粒子网络（Canvas） ----------------
+  const canvas = document.getElementById("stars");
+  const sctx = canvas.getContext("2d");
+  let dots = [];
+  function resizeStars() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+  }
+  function startStars() {
+    resizeStars();
+    const count = Math.min(80, Math.floor((canvas.width * canvas.height) / 22000));
+    dots = Array.from({ length: count }, () => ({
+      x: Math.random() * canvas.width,
+      y: Math.random() * canvas.height,
+      vx: (Math.random() - 0.5) * 0.22,
+      vy: (Math.random() - 0.5) * 0.22,
+      r: Math.random() * 1.4 + 0.5,
+      hue: Math.random() > 0.5 ? "103,232,249" : "167,139,250",
+    }));
+    requestAnimationFrame(tickStars);
+  }
+  function tickStars() {
+    sctx.clearRect(0, 0, canvas.width, canvas.height);
+    for (const d of dots) {
+      d.x += d.vx; d.y += d.vy;
+      if (d.x < 0 || d.x > canvas.width) d.vx *= -1;
+      if (d.y < 0 || d.y > canvas.height) d.vy *= -1;
+      sctx.beginPath();
+      sctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+      sctx.fillStyle = `rgba(${d.hue},.55)`;
+      sctx.fill();
+    }
+    for (let i = 0; i < dots.length; i++) {
+      for (let j = i + 1; j < dots.length; j++) {
+        const dx = dots[i].x - dots[j].x, dy = dots[i].y - dots[j].y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 130) {
+          sctx.beginPath();
+          sctx.moveTo(dots[i].x, dots[i].y);
+          sctx.lineTo(dots[j].x, dots[j].y);
+          sctx.strokeStyle = `rgba(129,140,248,${(1 - dist / 130) * 0.16})`;
+          sctx.lineWidth = 0.6;
+          sctx.stroke();
+        }
+      }
+    }
+    requestAnimationFrame(tickStars);
+  }
+
+  // ---------------- KPI 数字滚动 ----------------
+  let kpiDone = false;
+  function animateKpis() {
+    if (kpiDone) return;
+    kpiDone = true;
+    document.querySelectorAll(".kpi .value").forEach((el) => {
+      const raw = el.textContent.trim();
+      const target = parseFloat(raw);
+      if (isNaN(target)) return;
+      const decimals = (raw.split(".")[1] || "").length;
+      const start = performance.now();
+      const dur = 900;
+      function frame(now) {
+        const p = Math.min(1, (now - start) / dur);
+        const eased = 1 - Math.pow(1 - p, 3);
+        el.textContent = (target * eased).toFixed(decimals);
+        if (p < 1) requestAnimationFrame(frame);
+      }
+      el.textContent = (0).toFixed(decimals);
+      requestAnimationFrame(frame);
+    });
+  }
+  const origClick = null;
+  allBtns.forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (btn.dataset.tab === "overview") animateKpis();
+    });
+  });
+</script>
+</body>
+</html>

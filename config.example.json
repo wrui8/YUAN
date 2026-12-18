@@ -1,0 +1,94 @@
+{
+  "project_name": "my-anime-drama",
+  "aspect_ratio": "9:16",
+  "resolution": "1080x1920",
+  "art_style_prefix": "anime style, cinematic lighting, highly detailed",
+  "video_fps": 24,
+  "max_retry": 3,
+  "min_shot_sec": 2.0,
+  "budget_per_project": 2000,
+  "budget_per_episode": 100,
+  "budget_unit": "CNY",
+  "budget_warn_ratio": 0.8,
+  "budget_pause_on_exceed": true,
+  "budget_reserve_ratio": 1.2,
+  "providers": {
+    "text": {
+      "provider": "deepseek",
+      "model": "deepseek-flash",
+      "model_high": "",
+      "base_url": "https://api.deepseek.com",
+      "api_key_env": "DEEPSEEK_API_KEY",
+      "timeout_sec": 120,
+      "max_retry": 3,
+      "concurrency": 2
+    },
+    "image": {
+      "chain": [
+        { "provider": "fake", "concurrency": 4 }
+      ]
+    },
+    "video": {
+      "enabled": true,
+      "chain": [
+        { "provider": "fake", "concurrency": 2, "duration_options": [4, 6, 10] }
+      ],
+      "fallback": "kenburns"
+    },
+    "tts": {
+      "chain": [
+        { "provider": "fake", "concurrency": 4 }
+      ],
+      "voices_file": "voice_profiles.json",
+      "narrator_voice_type": "narrator",
+      "sample_rate": 48000
+    }
+  },
+  "pricing": {
+    "text": {
+      "deepseek-flash": { "in_per_mtok": 0.5, "out_per_mtok": 2.0, "cache_hit_per_mtok": 0.05 }
+    },
+    "image": {
+      "fake": { "per_call": 0.0 },
+      "wanxiang": { "per_call": 0.2 }
+    },
+    "video": {
+      "fake": { "per_second": 0.0 },
+      "minimax": { "MiniMax-H3": { "per_second": 0.25 } }
+    },
+    "tts": {
+      "fake": { "per_1k_chars": 0.0 },
+      "volcengine": { "per_1k_chars": 0.1 }
+    }
+  },
+  "paths": { "db": "tasks.db", "logs": "logs", "cache": "cache" },
+  "tts_config": { "speed": 1.0, "volume": 0.9, "pause_between_lines_sec": 0.3, "tail_pad_sec": 0.3 },
+  "subtitle_config": {
+    "font_file": "C:/Windows/Fonts/simhei.ttf",
+    "font_size": 36,
+    "outline_color": "black",
+    "position": "bottom",
+    "max_chars_per_line": 14
+  },
+  "agents": {
+    "default": { "max_steps": 4, "max_tokens": 16000, "max_cost_cny": 0.5, "temperature": 0.2 },
+    "StoryboardAgent": { "max_steps": 4, "max_tokens": 16000, "max_cost_cny": 0.5, "temperature": 0.2 },
+    "CriticAgent": { "max_steps": 6, "max_tokens": 16000, "max_cost_cny": 0.5, "temperature": 0.1 },
+    "WriterAgent": { "max_steps": 4, "max_tokens": 24000, "max_cost_cny": 1.0, "temperature": 0.7 }
+  },
+  "resilience": {
+    "circuit_fail_threshold": 3,
+    "circuit_window_size": 10,
+    "circuit_window_fail_threshold": 5,
+    "circuit_open_sec": 60,
+    "heartbeat_interval_sec": 10,
+    "worker_stuck_sec": 30,
+    "disk_free_min_gb": 2,
+    "max_active_tasks": 1,
+    "retry_backoff_base": 1.0
+  },
+  "memory": { "rolling_summary_threshold_tokens": 24000, "fts_enabled": true, "vector_search": false },
+  "events": { "retain_days": 30, "max_rows": 500000 },
+  "notifications": { "webhooks": [], "desktop_toast": false },
+  "server": { "host": "127.0.0.1", "port": 8000, "auth_token_env": "AV_AUTH_TOKEN" }
+}

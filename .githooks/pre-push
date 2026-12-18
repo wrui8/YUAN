@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# YUAN作 分支约束（push 前防线）：禁止直接 push 到 main
+# 紧急绕过：ALLOW_MAIN_PUSH=1
+set -u
+blocked=0
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/heads/main)
+      if [ "${ALLOW_MAIN_PUSH:-0}" != "1" ]; then
+        cat >&2 <<'MSG'
+✋ 禁止直接 push 到 main。
+   main 只接受 dev → main 的 Pull Request，并由负责人审核合并。
+   请 push 到模块分支或 dev，然后到 GitHub 开 PR。
+MSG
+        blocked=1
+      fi
+      ;;
+  esac
+done
+[ "$blocked" = "1" ] && exit 1
+exit 0

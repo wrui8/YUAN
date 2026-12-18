@@ -6,6 +6,8 @@
 - `agent-video设计方案.md`（v2.0 总体方案）
 - `agent-video详细设计.md`（v2.0 落地级详细设计）
 - `agent-video-Agent架构与全量交付设计.md`（多 Agent 架构 / 高可用 / Web 控制台 UX）
+- `分支管理规范.md`（main / dev / 文·声·音·视·全 分支约束、PR 审核、.githooks 本地钩子）
+- `配置操作指南.md`（DeepSeek / 生图 / 配音 / 视频 provider 配置与排查）
 
 ## 快速开始
 

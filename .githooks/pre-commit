@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# YUAN作 分支约束（本地第一道防线，见 分支管理规范.md）
+# - main：禁止直接 commit / 本地合并（必须通过 GitHub PR 由负责人审核）
+# - 只允许在 dev 与五个模块分支（文/声/音/视/全）上提交
+# 紧急绕过：ALLOW_MAIN_COMMIT=1 / ALLOW_ANY_BRANCH=1
+set -u
+branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo HEAD)"
+
+if [ "$branch" = "main" ]; then
+  if [ "${ALLOW_MAIN_COMMIT:-0}" = "1" ]; then
+    exit 0
+  fi
+  cat >&2 <<'MSG'
+✋ 禁止直接向 main 提交/合并。
+   main 受保护：必须从 dev 开 PR → main，并由负责人 review 后合并。
+   请切到对应开发分支：文 / 声 / 音 / 视 / 全（或 dev）。
+   示例：git checkout 文
+   （仅初始化等特殊场景可 ALLOW_MAIN_COMMIT=1 绕过）
+MSG
+  exit 1
+fi
+
+allowed=" dev 文 声 音 视 全 "
+case "$allowed" in
+  *" $branch "*) exit 0 ;;
+esac
+
+if [ "${ALLOW_ANY_BRANCH:-0}" = "1" ]; then
+  exit 0
+fi
+cat >&2 <<MSG
+✋ 当前分支「$branch」不在规范内。
+   规范分支：dev（集成）、文 / 声 / 音 / 视 / 全（按需求所属模块开发）。
+   请执行：git checkout <所属模块分支>
+   （临时实验分支可用 ALLOW_ANY_BRANCH=1 绕过）
+MSG
+exit 1

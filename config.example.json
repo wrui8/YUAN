@@ -90,5 +90,12 @@
   "memory": { "rolling_summary_threshold_tokens": 24000, "fts_enabled": true, "vector_search": false },
   "events": { "retain_days": 30, "max_rows": 500000 },
   "notifications": { "webhooks": [], "desktop_toast": false },
-  "server": { "host": "127.0.0.1", "port": 8000, "auth_token_env": "AV_AUTH_TOKEN" }
+  "server": { "host": "127.0.0.1", "port": 8000, "auth_token_env": "AV_AUTH_TOKEN" },
+  "scheduler": {
+    "enabled": true,
+    "backup_time": "03:30",
+    "backup_retain_days": 14,
+    "prune_interval_minutes": 60,
+    "stale_heartbeat_sec": 120
+  }
 }

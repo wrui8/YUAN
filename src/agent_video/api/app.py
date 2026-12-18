@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -105,8 +107,32 @@ def _redact_secrets(obj: Any) -> Any:
     return obj
 
 
+logger = logging.getLogger("agent_video.api")
+
+
 def create_app(ctx: AppContext) -> FastAPI:
-    app = FastAPI(title="YUAN作", version="2.0.0")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        scheduler = None
+        if ctx.settings.scheduler.enabled:
+            try:
+                from ..pipeline.jobs import create_scheduler
+
+                scheduler = create_scheduler(ctx)
+                scheduler.start()
+                logger.info("APScheduler started (jobs=%s)", [j.id for j in scheduler.get_jobs()])
+            except Exception:  # 调度器起不来不影响主服务
+                logger.exception("APScheduler 启动失败")
+        try:
+            yield
+        finally:
+            if scheduler is not None:
+                try:
+                    scheduler.shutdown(wait=False)
+                except Exception:
+                    pass
+
+    app = FastAPI(title="YUAN作", version="2.0.0", lifespan=lifespan)
     supervisor = Supervisor(ctx)
     app.state.ctx = ctx
     app.state.supervisor = supervisor

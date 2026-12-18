@@ -47,6 +47,36 @@ agent-video backup --restore backups/backup-xxxx.zip
 agent-video worker --worker-id w1 # 心跳进程
 ```
 
+## Docker 一键启动（单容器）
+
+镜像包含：Web 控制台 + Supervisor + APScheduler 定时任务 + LangGraph checkpointer(SQLite) + ffmpeg + 中文字体。
+
+```powershell
+# 1. 启动 Docker Desktop（需先打开并等 daemon 就绪）
+# 2. 构建并启动（挂载已有项目目录；默认挂载 ./data，首次自动 init）
+$env:YUAN_PROJECT_DIR = "D:\ai-projects\my-drama"
+docker compose up -d --build
+docker compose logs -f          # 看日志
+# 3. 浏览器打开 http://127.0.0.1:8000
+```
+
+容器内通过环境变量覆盖配置（不改动挂载的 config.json）：
+- `AV_SUBTITLE_FONT_FILE=/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc`（中文字幕字体，Linux 路径）
+- `AV_SERVER_HOST=0.0.0.0` / `AV_SERVER_PORT=8000`
+- `AV_SCHEDULER_ENABLED=1`
+
+产物 / tasks.db / graph_state.db / backups 都落在挂载的 `/project` 里，换机只拷项目目录。
+
+## 中间件说明
+
+| 中间件 | 实现 | 位置 |
+|--------|------|------|
+| 状态/队列/计费 | SQLite WAL（tasks.db） | `db/` |
+| 定时任务 | APScheduler（AsyncIOScheduler，随 FastAPI lifespan 启停） | `pipeline/jobs.py`：每日备份 `daily_backup`、每小时清理 `prune_runtime`（过期事件/残留 .tmp/失联心跳） |
+| Agent 图编排 | LangGraph 1.x（TextGraph：生成→Critic→返工→人工 interrupt/resume） | `agents/graph/text_graph.py` |
+| 图检查点 | `langgraph-checkpoint-sqlite` AsyncSqliteSaver，独立 `graph_state.db` | `open_graph_checkpointer()` |
+| 事件/SSE | 进程内 EventBus + `agent_events` 表 | `events/bus.py` |
+
 ## 密钥与 GitHub 发布
 
 - 密钥可直接写在**项目目录**的 `config.json`（`api_key` / `app_id` 字段，优先），也兼容环境变量（`api_key_env` 指向的变量名）

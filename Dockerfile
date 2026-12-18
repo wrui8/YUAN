@@ -1,6 +1,8 @@
-FROM python:3.12-slim
+ARG BASE_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
+FROM ${BASE_IMAGE}
 
 ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+ARG APT_MIRROR=mirrors.aliyun.com
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -12,7 +14,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     AV_SUBTITLE_FONT_FILE=/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc
 
 # ffmpeg(含 libass/libx264/libx265) + 中文字体(wqy-zenhei 用于 ASS 字幕烧录) + curl(healthcheck)
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN if [ -n "${APT_MIRROR}" ]; then \
+      sed -i "s|deb.debian.org|${APT_MIRROR}|g; s|security.debian.org|${APT_MIRROR}|g" \
+        /etc/apt/sources.list /etc/apt/sources.list.d/*.sources 2>/dev/null || true; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
       ffmpeg \
       fonts-wqy-zenhei \
       curl \

@@ -84,6 +84,20 @@ async function continueWrite() {
   }
 }
 
+async function deleteChapter() {
+  if (!current.value) return;
+  const title = current.value.title || current.value.id;
+  if (!window.confirm(`确定删除章节「${title}」？\n正文与章↔集关联会被移除；已生成的分镜/集不会删除。`)) return;
+  try {
+    await api(`/api/chapters/${current.value.id}`, { method: "DELETE" });
+    toast(`已删除章节 ${current.value.id}`);
+    current.value = null;
+    await loadList();
+  } catch (e: any) {
+    toast(String(e), "err");
+  }
+}
+
 async function storyboard() {
   if (!current.value) return;
   busy.value = true;
@@ -184,6 +198,7 @@ onMounted(() => {
         </select>
         <button class="btn primary small" @click="saveChapter">保存</button>
         <button class="btn small" :disabled="busy" @click="continueWrite">续写 / 完善正文</button>
+        <button class="btn ghost" @click="deleteChapter">删除本章</button>
         <span class="muted">已用于：</span>
         <span v-for="u in current.used_in || []" :key="u.episode_id" class="tag blue">{{ u.episode_id }}</span>
         <span v-if="!(current.used_in || []).length" class="muted">未入集</span>

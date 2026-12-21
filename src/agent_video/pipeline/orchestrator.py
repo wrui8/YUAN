@@ -208,6 +208,15 @@ class Supervisor:
             )
         return updated or repo.get_chapter(chapter_id)  # type: ignore[return-value]
 
+    def delete_chapter(self, chapter_id: str) -> dict[str, Any]:
+        """删除章节（不删除已生成的集与分镜；只解除章↔集关联）。"""
+        repo = self.repo
+        if repo.get_chapter(chapter_id) is None:
+            raise PermanentError(f"章节不存在: {chapter_id}")
+        repo.delete_chapter(chapter_id)
+        self.events.publish("chapter.deleted", {"chapter_id": chapter_id})
+        return {"deleted": chapter_id}
+
     async def storyboard_chapter(
         self,
         chapter_ids: str | list[str],

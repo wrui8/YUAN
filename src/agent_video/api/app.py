@@ -330,6 +330,13 @@ def create_app(ctx: AppContext) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.delete("/api/chapters/{chapter_id}")
+    async def delete_chapter(chapter_id: str) -> dict[str, Any]:
+        try:
+            return supervisor.delete_chapter(chapter_id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     @app.post("/api/chapters/{chapter_id}/continue")
     async def continue_chapter(chapter_id: str) -> dict[str, Any]:
         try:

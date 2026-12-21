@@ -6,6 +6,22 @@ const saving = ref(false);
 const drafting = ref(false);
 const premise = ref("");
 
+// 音色类型（value 为内部标识，与 voice_profiles.json 的 key 对应；界面显示中文）
+const VOICE_TYPES = [
+  { value: "default", label: "默认音色" },
+  { value: "male_child", label: "男童" },
+  { value: "female_child", label: "女童" },
+  { value: "male_teen", label: "少年男声" },
+  { value: "female_teen", label: "少女声" },
+  { value: "male_young", label: "青年男声" },
+  { value: "female_young", label: "青年女声" },
+  { value: "male_middle", label: "中年男声" },
+  { value: "female_middle", label: "中年女声" },
+  { value: "male_old", label: "老年男声" },
+  { value: "female_old", label: "老年女声" },
+  { value: "narrator", label: "旁白" },
+];
+
 function blank() {
   return {
     title: "", genre: "", logline: "", tone: "", style_guide: "",
@@ -141,11 +157,9 @@ onMounted(load);
       <div class="row">
         <input class="input" style="width: 140px" v-model="c.name" placeholder="角色名" />
         <input class="input" style="width: 120px" v-model="c.role" placeholder="定位（主角/女主/反派）" />
-        <select class="input" style="width: 130px" v-model="c.voice_type">
-          <option value="male_young">male_young</option>
-          <option value="female_young">female_young</option>
-          <option value="narrator">narrator</option>
-          <option value="default">default</option>
+        <select class="input" style="width: 130px" v-model="c.voice_type" title="配音音色类型（在项目 voice_profiles.json 中配置具体音色）">
+          <option v-if="!VOICE_TYPES.some((v) => v.value === c.voice_type)" :value="c.voice_type">{{ c.voice_type }}</option>
+          <option v-for="v in VOICE_TYPES" :key="v.value" :value="v.value">{{ v.label }}</option>
         </select>
         <input class="input" style="width: 80px" v-model="c.age" placeholder="年龄" />
         <input class="input" style="width: 80px" v-model="c.gender" placeholder="性别" />

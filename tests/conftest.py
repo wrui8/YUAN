@@ -38,6 +38,7 @@ def make_settings(**overrides: Any) -> Settings:
     data["subtitle_config"]["font_file"] = _font_file()
     data["subtitle_config"]["font_size"] = 16
     data["max_retry"] = 3
+    data["scheduler"] = {"enabled": False}
     data["tts_config"]["pause_between_lines_sec"] = 0.2
     data["tts_config"]["tail_pad_sec"] = 0.2
     for k, v in overrides.items():

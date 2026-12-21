@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
+import zipfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -68,6 +72,10 @@ class ChapterUpdateBody(BaseModel):
     status: str | None = None
 
 
+class BibleDraftBody(BaseModel):
+    premise: str = Field(min_length=1)
+
+
 class StoryboardBody(BaseModel):
     chapter_ids: list[str] | None = None
     episode_id: str | None = None
@@ -105,8 +113,32 @@ def _redact_secrets(obj: Any) -> Any:
     return obj
 
 
+logger = logging.getLogger("agent_video.api")
+
+
 def create_app(ctx: AppContext) -> FastAPI:
-    app = FastAPI(title="YUAN作", version="2.0.0")
+    @asynccontextmanager
+    async def lifespan(app: FastAPI):
+        scheduler = None
+        if ctx.settings.scheduler.enabled:
+            try:
+                from ..pipeline.jobs import create_scheduler
+
+                scheduler = create_scheduler(ctx)
+                scheduler.start()
+                logger.info("APScheduler started (jobs=%s)", [j.id for j in scheduler.get_jobs()])
+            except Exception:  # 调度器起不来不影响主服务
+                logger.exception("APScheduler 启动失败")
+        try:
+            yield
+        finally:
+            if scheduler is not None:
+                try:
+                    scheduler.shutdown(wait=False)
+                except Exception:
+                    pass
+
+    app = FastAPI(title="YUAN作", version="2.0.0", lifespan=lifespan)
     supervisor = Supervisor(ctx)
     app.state.ctx = ctx
     app.state.supervisor = supervisor
@@ -231,6 +263,31 @@ def create_app(ctx: AppContext) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    # ------------------------------------------------------- 框架（项目圣经）API
+    @app.get("/api/bible")
+    async def get_bible() -> dict[str, Any]:
+        from ..storage.bible import load_bible
+
+        return load_bible(ctx.paths).model_dump(mode="json")
+
+    @app.put("/api/bible")
+    async def put_bible(body: dict[str, Any]) -> dict[str, Any]:
+        from ..storage.bible import ProjectBible, save_bible
+
+        try:
+            saved = save_bible(ctx.paths, ProjectBible.model_validate(body))
+            ctx.events.publish("bible.saved", {"characters": [c.name for c in saved.characters]})
+            return saved.model_dump(mode="json")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/bible/draft")
+    async def draft_bible(body: BibleDraftBody) -> dict[str, Any]:
+        try:
+            return await supervisor.draft_bible(body.premise)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
     # ------------------------------------------------------- 文模块：章节 API
     @app.get("/api/chapters")
     async def list_chapters() -> list[dict[str, Any]]:
@@ -274,6 +331,60 @@ def create_app(ctx: AppContext) -> FastAPI:
             return supervisor.update_chapter(chapter_id, **body.model_dump(exclude_none=True))
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.delete("/api/chapters/{chapter_id}")
+    async def delete_chapter(chapter_id: str) -> dict[str, Any]:
+        try:
+            return supervisor.delete_chapter(chapter_id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/chapters/{chapter_id}/export")
+    async def export_chapter(chapter_id: str) -> PlainTextResponse:
+        """导出章节正文为 TXT（UTF-8）。"""
+        ch = ctx.repo.get_chapter(chapter_id)
+        if ch is None:
+            raise HTTPException(status_code=404, detail="chapter not found")
+        title = str(ch.get("title") or chapter_id)
+        payload = f"{title}\n\n{ch.get('text') or ''}\n"
+        fname = f"{chapter_id}_{title}.txt"
+        return PlainTextResponse(
+            payload,
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename=\"{chapter_id}.txt\"; filename*=UTF-8''{quote(fname)}"
+                )
+            },
+        )
+
+    @app.get("/api/episodes/{task_id}/export")
+    async def export_episode(task_id: str) -> FileResponse:
+        """导出整集 ZIP：成片(1080p/720p) + 字幕 + 图片 + 分镜 script.json。"""
+        ep_dir = ctx.paths.episode_dir(task_id)
+        if not ep_dir.exists():
+            raise HTTPException(status_code=404, detail="episode not found")
+        out_dir = ctx.paths.episode_output_dir(task_id)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = out_dir / f"{task_id}_export.zip"
+        tmp = zip_path.with_name(zip_path.name + ".tmp")
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            script = ctx.paths.script_json_path(task_id)
+            if script.exists():
+                zf.write(script, arcname="script.json")
+            for sub in ("output", "subs", "images"):
+                d = ep_dir / sub
+                if not d.exists():
+                    continue
+                for f in sorted(d.iterdir()):
+                    if (
+                        not f.is_file()
+                        or f.name.endswith((".tmp", ".zip"))
+                        or f.name == zip_path.name
+                    ):
+                        continue
+                    zf.write(f, arcname=f"{sub}/{f.name}")
+        tmp.replace(zip_path)
+        return FileResponse(zip_path, filename=f"{task_id}_export.zip", media_type="application/zip")
 
     @app.post("/api/chapters/{chapter_id}/continue")
     async def continue_chapter(chapter_id: str) -> dict[str, Any]:
@@ -428,10 +539,17 @@ def create_app(ctx: AppContext) -> FastAPI:
             headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
 
-    web_candidates = [
-        ctx.root / "web" / "dist",
-        Path(__file__).resolve().parents[3] / "web" / "dist",
-    ]
+    web_candidates = []
+    env_web = os.environ.get("AV_WEB_DIST")
+    if env_web:
+        web_candidates.append(Path(env_web))
+    web_candidates.extend(
+        [
+            ctx.root / "web" / "dist",
+            Path.cwd() / "web" / "dist",  # Docker 镜像 WORKDIR /app 下的构建产物
+            Path(__file__).resolve().parents[3] / "web" / "dist",  # 源码仓库根目录运行
+        ]
+    )
     for web_dist in web_candidates:
         if web_dist.exists() and (web_dist / "index.html").exists():
             app.mount("/", StaticFiles(directory=str(web_dist), html=True), name="web")

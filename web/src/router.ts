@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from "vue-router";
 import Overview from "./views/Overview.vue";
+import BibleView from "./views/Bible.vue";
 import TextView from "./views/Text.vue";
 import AudioView from "./views/Audio.vue";
 import ImageView from "./views/Image.vue";
@@ -12,6 +13,7 @@ export default createRouter({
   history: createWebHashHistory(),
   routes: [
     { path: "/", component: Overview },
+    { path: "/bible", component: BibleView },
     { path: "/text", component: TextView },
     { path: "/audio", component: AudioView },
     { path: "/image", component: ImageView },

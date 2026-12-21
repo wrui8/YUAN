@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from agent_video.agents.memory import ContextBuilder
+from agent_video.api import create_app
+from agent_video.pipeline.app_context import build_context
+from agent_video.storage.bible import ProjectBible, bible_to_text, load_bible, save_bible
+
+from conftest import ScriptedLLM
+
+
+def test_bible_save_syncs_char_cards(tmp_project, settings):
+    ctx = build_context(tmp_project, settings=settings, llm=ScriptedLLM())
+    try:
+        bible = ProjectBible.model_validate({
+            "title": "雨夜重逢", "genre": "都市悬疑", "worldview": "霓虹都市……", "rules": ["不出现真实品牌"],
+            "characters": [
+                {"name": "男主", "role": "主角", "appearance": "黑色短发", "personality": "冷淡",
+                 "speech_style": "短句", "voice_type": "male_young"},
+                {"name": "女主", "role": "女主", "appearance": "蓝色雨伞", "voice_type": "female_young"},
+            ],
+            "outline": {"overall": "三年后重逢",
+                        "episodes": [{"ep_no": 1, "title": "雨夜", "summary": "男主在霓虹街头遇见失踪三年的她"}]},
+        })
+        save_bible(ctx.paths, bible)
+        assert (tmp_project / "bible.json").exists()
+        card = json.loads(ctx.paths.char_card_path("男主").read_text(encoding="utf-8"))
+        assert card["name"] == "男主" and card["speech_style"] == "短句" and card["voice_type"] == "male_young"
+        assert ctx.paths.character_base_dir("女主").exists()
+        loaded = load_bible(ctx.paths)
+        assert loaded.title == "雨夜重逢" and len(loaded.characters) == 2
+        assert loaded.outline.episodes[0].ep_no == 1
+        txt = bible_to_text(loaded)
+        assert "霓虹都市" in txt and "男主" in txt and "雨夜" in txt
+    finally:
+        ctx.close()
+
+
+def test_bible_load_falls_back_to_char_cards(tmp_project, settings):
+    ctx = build_context(tmp_project, settings=settings, llm=ScriptedLLM())
+    try:
+        card_path = ctx.paths.char_card_path("男主")
+        card_path.parent.mkdir(parents=True, exist_ok=True)
+        card_path.write_text(json.dumps({"name": "男主", "appearance": "黑发", "voice_type": "male_young"}, ensure_ascii=False), encoding="utf-8")
+        bible = load_bible(ctx.paths)
+        assert len(bible.characters) == 1 and bible.characters[0].name == "男主"
+    finally:
+        ctx.close()
+
+
+def test_context_builder_injects_bible_and_episode_outline(tmp_project, settings):
+    ctx = build_context(tmp_project, settings=settings, llm=ScriptedLLM())
+    try:
+        bible = ProjectBible.model_validate({
+            "title": "雨夜重逢",
+            "worldview": "近未来霓虹都市世界观",
+            "outline": {"episodes": [{"ep_no": 1, "title": "雨夜", "summary": "男主在霓虹街头遇见失踪三年的她"}]},
+            "characters": [{"name": "男主", "appearance": "黑发"}],
+        })
+        save_bible(ctx.paths, bible)
+        text = ContextBuilder(ctx.repo, settings, ctx.paths).project_context(episode_id="ep01")
+        assert "近未来霓虹都市世界观" in text
+        assert "男主在霓虹街头遇见失踪三年的她" in text
+        assert "【本集大纲】" in text
+    finally:
+        ctx.close()
+
+
+def _client(tmp_project, settings, responses):
+    ctx = build_context(tmp_project, settings=settings, llm=ScriptedLLM(responses))
+    return TestClient(create_app(ctx)), ctx
+
+
+def test_bible_api_get_put_draft(tmp_project, settings):
+    draft = {
+        "title": "AI 草案", "genre": "都市", "logline": "一句话",
+        "worldview": "草案世界观", "characters": [{"name": "男主", "role": "主角", "appearance": "黑发"}],
+        "outline": {"overall": "总纲", "episodes": [{"ep_no": 1, "title": "第一集", "summary": "概要"}]},
+    }
+    c, ctx = _client(tmp_project, settings, [draft])
+    try:
+        r = c.post("/api/bible/draft", json={"premise": "雨夜重逢的都市悬疑"})
+        assert r.status_code == 200, r.text
+        assert r.json()["title"] == "AI 草案"
+        r = c.put("/api/bible", json=r.json())
+        assert r.status_code == 200, r.text
+        assert (tmp_project / "bible.json").exists()
+        assert ctx.paths.char_card_path("男主").exists()
+        g = c.get("/api/bible").json()
+        assert g["worldview"] == "草案世界观" and g["outline"]["episodes"][0]["title"] == "第一集"
+    finally:
+        ctx.close()
+
+
+def test_context_builder_injects_prev_chapter_and_foreshadow(tmp_project, settings):
+    ctx = build_context(tmp_project, settings=settings, llm=ScriptedLLM())
+    try:
+        ctx.repo.create_chapter("ch01", settings.project_name, title="第一章", summary="s", text="第一章正文结尾内容。")
+        ctx.repo.add_canon_fact(settings.project_name, "铜铃", "伏笔", "庙里的铜铃来历不明")
+        ctx.repo.add_canon_fact(settings.project_name, "林深", "常服", "黑色风衣")
+        text = ContextBuilder(ctx.repo, settings, ctx.paths).project_context(lore_query="q")
+        assert "[上一章结尾]《第一章》" in text and "第一章正文结尾内容" in text
+        assert "[未回收伏笔] 铜铃：庙里的铜铃来历不明" in text
+        # 续写当前章时排除自身，不把本章当"上一章"
+        text2 = ContextBuilder(ctx.repo, settings, ctx.paths).project_context(
+            lore_query="q", chapter_id="ch01"
+        )
+        assert "[上一章结尾]" not in text2
+        # 伏笔回收后不再出现
+        assert ctx.repo.resolve_foreshadow(settings.project_name, "铜铃") == 1
+        assert ctx.repo.open_foreshadow(settings.project_name) == []
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
+async def test_ensure_character_anchors_fills_bible(tmp_project, settings):
+    from agent_video.agents.bible_draft import ensure_character_anchors
+    from agent_video.storage.bible import ProjectBible, load_bible, save_bible
+
+    llm = ScriptedLLM(
+        [
+            {
+                "characters": [
+                    {
+                        "name": "男主",
+                        "appearance_en": "young man with short black hair",
+                        "costume_en": "black trench coat",
+                    }
+                ]
+            }
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    try:
+        save_bible(
+            ctx.paths,
+            ProjectBible.model_validate(
+                {
+                    "title": "雨夜重逢",
+                    "characters": [
+                        {"name": "男主", "role": "主角", "appearance": "黑色短发", "default_costume": "黑色风衣"}
+                    ],
+                }
+            ),
+        )
+        updated = await ensure_character_anchors(ctx.llm, ctx.paths)
+        assert updated == ["男主"]
+        loaded = load_bible(ctx.paths)
+        assert loaded.characters[0].appearance_en == "young man with short black hair"
+        assert loaded.characters[0].costume_en == "black trench coat"
+        card = json.loads(ctx.paths.char_card_path("男主").read_text(encoding="utf-8"))
+        assert card["appearance_en"] == "young man with short black hair"
+        assert "英文外貌=young man with short black hair" in bible_to_text(loaded)
+        # 已有锚点后不再调用 LLM
+        calls_before = len(llm.calls)
+        assert await ensure_character_anchors(ctx.llm, ctx.paths) == []
+        assert len(llm.calls) == calls_before
+    finally:
+        ctx.close()

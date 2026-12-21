@@ -174,6 +174,16 @@ class ServerConfig(BaseModel):
     auth_token_env: str = "AV_AUTH_TOKEN"
 
 
+class SchedulerConfig(BaseModel):
+    """APScheduler 定时任务（每日备份 / 过期清理 / 失联心跳清理）。"""
+
+    enabled: bool = True
+    backup_time: str = "03:30"  # 本地时区 HH:MM
+    backup_retain_days: int = 14
+    prune_interval_minutes: int = 60
+    stale_heartbeat_sec: int = 120
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -202,6 +212,7 @@ class Settings(BaseModel):
     events: EventsConfig = Field(default_factory=EventsConfig)
     notifications: NotificationsConfig = Field(default_factory=NotificationsConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
+    scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
 
     def agent_cfg(self, agent_name: str) -> AgentConfig:
         return self.agents.get(agent_name) or self.agents.get("default") or AgentConfig()
@@ -290,18 +301,47 @@ def default_config_dict(project_name: str = "project") -> dict[str, Any]:
         "events": {"retain_days": 30, "max_rows": 500000},
         "notifications": {"webhooks": [], "desktop_toast": False},
         "server": {"host": "127.0.0.1", "port": 8000, "auth_token_env": "AV_AUTH_TOKEN"},
+        "scheduler": {
+            "enabled": True,
+            "backup_time": "03:30",
+            "backup_retain_days": 14,
+            "prune_interval_minutes": 60,
+            "stale_heartbeat_sec": 120,
+        },
     }
 
 
+def _apply_env_overrides(settings: Settings) -> Settings:
+    """容器/部署环境变量覆盖（优先级高于 config.json，便于 Docker 镜像复用同一份项目配置）。"""
+    import os
+
+    font = os.environ.get("AV_SUBTITLE_FONT_FILE")
+    if font:
+        settings.subtitle_config.font_file = font
+    host = os.environ.get("AV_SERVER_HOST")
+    if host:
+        settings.server.host = host
+    port = os.environ.get("AV_SERVER_PORT")
+    if port:
+        try:
+            settings.server.port = int(port)
+        except ValueError:
+            pass
+    sched = os.environ.get("AV_SCHEDULER_ENABLED")
+    if sched is not None:
+        settings.scheduler.enabled = sched.strip().lower() in ("1", "true", "yes", "on")
+    return settings
+
+
 def load_settings(project_root: Path | str, config_file: str | Path | None = None) -> Settings:
-    """从项目根目录读取 config.json；缺省字段用默认值补齐。"""
+    """从项目根目录读取 config.json；缺省字段用默认值补齐；再应用环境变量覆盖。"""
     root = Path(project_root)
     cfg_path = Path(config_file) if config_file else root / "config.json"
     if cfg_path.exists():
         raw = json.loads(cfg_path.read_text(encoding="utf-8") or "{}")
     else:
         raw = {}
-    return Settings.model_validate(raw)
+    return _apply_env_overrides(Settings.model_validate(raw))
 
 
 def validate_settings(settings: Settings) -> list[str]:

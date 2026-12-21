@@ -9,8 +9,16 @@ const chapters = ref<any[]>([]);
 const current = ref<any>(null);
 const showCreate = ref(false);
 const busy = ref(false);
+const bibleEpisodes = ref<any[]>([]);
 const createForm = reactive({ chapter_id: "", title: "", summary: "", text: "", generate: false });
 const sbForm = reactive({ episode_id: "", summary: "", part_no: "1", range_start: "", range_end: "" });
+
+function pickOutline(epNo: string) {
+  const ep = bibleEpisodes.value.find((e: any) => String(e.ep_no) === epNo);
+  if (!ep) return;
+  if (ep.title) createForm.title = ep.title;
+  if (ep.summary) createForm.summary = ep.summary;
+}
 
 async function loadList() {
   chapters.value = await api("/api/chapters");
@@ -76,6 +84,20 @@ async function continueWrite() {
   }
 }
 
+async function deleteChapter() {
+  if (!current.value) return;
+  const title = current.value.title || current.value.id;
+  if (!window.confirm(`确定删除章节「${title}」？\n正文与章↔集关联会被移除；已生成的分镜/集不会删除。`)) return;
+  try {
+    await api(`/api/chapters/${current.value.id}`, { method: "DELETE" });
+    toast(`已删除章节 ${current.value.id}`);
+    current.value = null;
+    await loadList();
+  } catch (e: any) {
+    toast(String(e), "err");
+  }
+}
+
 async function storyboard() {
   if (!current.value) return;
   busy.value = true;
@@ -97,7 +119,14 @@ async function storyboard() {
   }
 }
 
-onMounted(loadList);
+onMounted(() => {
+  loadList();
+  api("/api/bible")
+    .then((b) => {
+      bibleEpisodes.value = b.outline?.episodes || [];
+    })
+    .catch(() => {});
+});
 </script>
 
 <template>
@@ -123,9 +152,23 @@ onMounted(loadList);
       </button>
       <span v-if="!chapters.length" class="muted">暂无章节，点击「新建章」开始</span>
     </div>
+    <div class="muted" style="margin-top: 8px">
+      提示：世界观 / 角色 / 分集大纲请先在「框架」Tab 搭好，会自动作为上下文注入章节与分镜生成。
+    </div>
 
     <div v-if="showCreate" style="margin-top: 14px">
       <div class="row">
+        <select
+          v-if="bibleEpisodes.length"
+          class="input"
+          style="width: 220px"
+          @change="(e: any) => pickOutline(e.target.value)"
+        >
+          <option value="">从分集大纲预填…</option>
+          <option v-for="ep in bibleEpisodes" :key="ep.ep_no" :value="ep.ep_no">
+            第{{ ep.ep_no }}集 {{ ep.title }}
+          </option>
+        </select>
         <input class="input" style="width: 170px" v-model="createForm.chapter_id" placeholder="章ID（可空，自动 chNN）" />
         <input class="input" style="width: 220px" v-model="createForm.title" placeholder="标题，如 第一章 雨夜重逢" />
         <input class="input" style="width: 260px" v-model="createForm.summary" placeholder="本章概要" />
@@ -155,6 +198,8 @@ onMounted(loadList);
         </select>
         <button class="btn primary small" @click="saveChapter">保存</button>
         <button class="btn small" :disabled="busy" @click="continueWrite">续写 / 完善正文</button>
+        <button class="btn ghost" @click="deleteChapter">删除本章</button>
+        <a class="btn small" :href="`/api/chapters/${current.id}/export`">导出 TXT</a>
         <span class="muted">已用于：</span>
         <span v-for="u in current.used_in || []" :key="u.episode_id" class="tag blue">{{ u.episode_id }}</span>
         <span v-if="!(current.used_in || []).length" class="muted">未入集</span>

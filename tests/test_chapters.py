@@ -16,7 +16,14 @@ from conftest import ScriptedLLM, storyboard_response
 
 @pytest.mark.asyncio
 async def test_one_chapter_split_into_two_episodes(tmp_project, settings):
-    llm = ScriptedLLM([storyboard_response("ep01", 2), storyboard_response("ep02", 1)])
+    llm = ScriptedLLM(
+        [
+            storyboard_response("ep01", 2),
+            {"verdict": "pass", "issues": []},
+            storyboard_response("ep02", 1),
+            {"verdict": "pass", "issues": []},
+        ]
+    )
     ctx = build_context(tmp_project, settings=settings, llm=llm)
     sup = Supervisor(ctx)
     try:
@@ -120,5 +127,126 @@ def test_api_stage_scoped_run_without_approval(tmp_project, settings):
         assert r.status_code == 200, r.text
         assert ctx.repo.get_stage_state("ep01_sc001", "IMAGE")["status"] == "DONE"
         assert ctx.repo.get_stage_state("ep01_sc001", "VIDEO")["status"] == "PENDING"
+    finally:
+        ctx.close()
+
+
+def test_api_delete_chapter(tmp_project, settings):
+    c, ctx = _client(tmp_project, settings, [])
+    try:
+        r = c.post("/api/chapters", json={"title": "临时章", "summary": "s", "text": "正文", "generate": False})
+        assert r.status_code == 200, r.text
+        cid = r.json()["id"]
+        r = c.delete(f"/api/chapters/{cid}")
+        assert r.status_code == 200, r.text
+        assert r.json()["deleted"] == cid
+        assert c.get(f"/api/chapters/{cid}").status_code == 404
+        assert c.get("/api/chapters").json() == []
+        # 重复删除 -> 400
+        assert c.delete(f"/api/chapters/{cid}").status_code == 400
+    finally:
+        ctx.close()
+
+
+def test_api_export_chapter_txt_and_episode_zip(tmp_project, settings):
+    import io
+    import zipfile
+
+    c, ctx = _client(tmp_project, settings, [storyboard_response("ep01", 2)])
+    try:
+        r = c.post("/api/chapters", json={"title": "第一章 雨夜", "summary": "s", "text": "第一章正文内容", "generate": False})
+        assert r.status_code == 200, r.text
+        cid = r.json()["id"]
+        r = c.get(f"/api/chapters/{cid}/export")
+        assert r.status_code == 200
+        assert "第一章正文内容" in r.text
+        assert "attachment" in r.headers.get("content-disposition", "")
+
+        r = c.post("/api/episodes", json={"task_id": "ep01", "summary": "雨夜", "chapter_text": "正文"})
+        assert r.status_code == 200, r.text
+        r = c.get("/api/episodes/ep01/export")
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("application/zip")
+        zf = zipfile.ZipFile(io.BytesIO(r.content))
+        assert "script.json" in zf.namelist()
+
+        assert c.get("/api/chapters/nope/export").status_code == 404
+        assert c.get("/api/episodes/nope/export").status_code == 404
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
+async def test_storyboard_chapter_runs_critic_and_revises(tmp_project, settings):
+    llm = ScriptedLLM(
+        [
+            storyboard_response("ep01", 2),
+            {"verdict": "revise", "issues": [{"severity": "medium", "message": "镜头太少", "suggestion": "增加特写"}]},
+            storyboard_response("ep01", 3),
+            {"verdict": "pass", "issues": []},
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    sup = Supervisor(ctx)
+    try:
+        await sup.create_chapter("ch01", title="第一章", summary="雨夜", text="正文内容", generate=False)
+        res = await sup.storyboard_chapter("ch01", "ep01")
+        assert res["scenes"] == 3
+        assert res["critic"]["verdict"] == "pass"
+        assert len(llm.calls) == 4
+        # 第二次分镜生成的上下文带上了上次 Critic 的问题清单
+        assert "镜头太少" in llm.calls[2]["messages"][0]["content"]
+        assert any(e["event_type"] == "storyboard.critic" for e in ctx.repo.list_events_after(0))
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
+async def test_storyboard_chapter_accepts_after_critic_reject(tmp_project, settings):
+    llm = ScriptedLLM(
+        [
+            storyboard_response("ep01", 2),
+            {"verdict": "reject", "issues": [{"severity": "high", "message": "OOC"}]},
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    sup = Supervisor(ctx)
+    try:
+        await sup.create_chapter("ch01", title="第一章", summary="雨夜", text="正文内容", generate=False)
+        res = await sup.storyboard_chapter("ch01", "ep01")
+        # Critic reject 转人工挂起时仍保留已生成分镜，不阻断流水线
+        assert res["scenes"] == 2
+        assert res["critic"]["verdict"] == "reject"
+        assert ctx.repo.get_task("ep01")["status"] == "TEXT_DONE"
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
+async def test_create_chapter_extracts_memory_facts(tmp_project, settings):
+    llm = ScriptedLLM(
+        [
+            "林深穿着黑色风衣走进雨夜，庙里的铜铃再次响起。",
+            {"verdict": "pass", "issues": []},
+            {
+                "summary": "林深雨夜走进庙中，铜铃再现",
+                "facts": [
+                    {"subject": "林深", "predicate": "常服", "value": "黑色风衣"},
+                    {"subject": "铜铃", "predicate": "伏笔", "value": "庙里的铜铃来历不明"},
+                ],
+                "resolved_foreshadow": [],
+            },
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    sup = Supervisor(ctx)
+    try:
+        ch = await sup.create_chapter("ch01", title="第一章", summary="雨夜走进庙中", generate=True)
+        assert "黑色风衣" in ch["text"]
+        assert ctx.repo.get_episode_summary("ch01") == "林深雨夜走进庙中，铜铃再现"
+        facts = ctx.repo.search_canon(settings.project_name, "黑色风衣")
+        assert any(f["value"] == "黑色风衣" for f in facts)
+        open_f = ctx.repo.open_foreshadow(settings.project_name)
+        assert [f["subject"] for f in open_f] == ["铜铃"]
     finally:
         ctx.close()

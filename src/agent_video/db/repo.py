@@ -660,6 +660,46 @@ class Repo:
             (project, like, like, like, limit),
         )
 
+    def list_canon_facts(
+        self,
+        project: str,
+        *,
+        predicate: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT id, subject, predicate, value, source_scene, status FROM canon_facts WHERE project = ?"
+        params: list[Any] = [project]
+        if predicate:
+            sql += " AND predicate = ?"
+            params.append(predicate)
+        if status:
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        return self.db.query(sql, params)
+
+    def open_foreshadow(self, project: str, limit: int = 8) -> list[dict[str, Any]]:
+        """未回收伏笔（predicate='伏笔' 且 status != 'RESOLVED'）。"""
+        return self.db.query(
+            "SELECT id, subject, predicate, value, source_scene, status FROM canon_facts "
+            "WHERE project = ? AND predicate = '伏笔' AND status != 'RESOLVED' ORDER BY id DESC LIMIT ?",
+            (project, limit),
+        )
+
+    def resolve_foreshadow(self, project: str, keyword: str) -> int:
+        """把匹配关键词的未回收伏笔标记为 RESOLVED。"""
+        kw = (keyword or "").strip()
+        if not kw:
+            return 0
+        cur = self.db.execute(
+            "UPDATE canon_facts SET status = 'RESOLVED' WHERE project = ? AND predicate = '伏笔' "
+            "AND status != 'RESOLVED' AND (value LIKE ? OR subject LIKE ?)",
+            (project, f"%{kw}%", f"%{kw}%"),
+        )
+        return cur.rowcount or 0
+
     # ---------------------------------------------------------------- summaries
     def upsert_episode_summary(self, episode_id: str, summary: str) -> None:
         self.db.execute(
@@ -787,6 +827,11 @@ class Repo:
         cols = ", ".join(f"{k} = ?" for k in fields)
         self.db.execute(f"UPDATE chapters SET {cols} WHERE id = ?", (*fields.values(), chapter_id))
         return self.get_chapter(chapter_id)
+
+    def delete_chapter(self, chapter_id: str) -> bool:
+        """删除章节（episode_chapters 关联随外键级联删除；已生成的分镜/集保留）。"""
+        cur = self.db.execute("DELETE FROM chapters WHERE id = ?", (chapter_id,))
+        return cur.rowcount == 1
 
     def link_episode_chapter(
         self,

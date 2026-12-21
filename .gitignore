@@ -17,3 +17,7 @@ characters/
 *.tmp
 config.json
 .env.*
+graph_state.db
+graph_state.db-wal
+graph_state.db-shm
+data/

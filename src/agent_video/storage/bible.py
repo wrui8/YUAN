@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -129,6 +130,10 @@ def sync_characters(paths, bible: ProjectBible) -> list[str]:
             "background": ch.background,
             "synced_from": "bible.json",
         }
+        for anchor_key in ("appearance_en", "costume_en"):
+            anchor_val = getattr(ch, anchor_key, None)
+            if anchor_val:
+                card[anchor_key] = str(anchor_val)
         atomic_write_text(card_path, json.dumps(card, ensure_ascii=False, indent=2))
         synced.append(name)
     return synced
@@ -142,38 +147,80 @@ def save_bible(paths, bible: ProjectBible) -> ProjectBible:
     return bible
 
 
-def bible_to_text(bible: ProjectBible, max_chars: int = 3500) -> str:
-    """把框架转成提示词上下文文本（固定前缀的一部分）。"""
-    parts: list[str] = []
-    if bible.title:
-        parts.append(f"【作品名】{bible.title}")
-    if bible.genre:
-        parts.append(f"【题材】{bible.genre}")
-    if bible.logline:
-        parts.append(f"【一句话简介】{bible.logline}")
-    if bible.tone:
-        parts.append(f"【整体基调】{bible.tone}")
-    if bible.style_guide:
-        parts.append(f"【画风/文风指南】{bible.style_guide}")
-    if bible.worldview:
-        parts.append(f"【世界观】{bible.worldview}")
-    if bible.background:
-        parts.append(f"【故事背景】{bible.background}")
+def _episode_beats(summary: str) -> list[str]:
+    """把本集大纲概要按句拆成可检查的要点 B1/B2/..."""
+    text = (summary or "").strip()
+    if not text:
+        return []
+    chunks = [c.strip() for c in re.split(r"[。！？!?；;\n]+", text) if c.strip()]
+    return chunks or [text]
+
+
+def bible_to_text(bible: ProjectBible, max_chars: int = 4200, episode_no: int | None = None) -> str:
+    """按优先级装配框架上下文：角色设定/写作铁律/本集大纲优先完整保留，超出预算才裁后面的段。"""
     sep = chr(10)
-    if bible.rules:
-        parts.append("【写作铁律】" + sep + sep.join(f"- {r}" for r in bible.rules if str(r).strip()))
-    if bible.outline.overall:
-        parts.append(f"【总大纲】{bible.outline.overall}")
-    eps = sorted(bible.outline.episodes, key=lambda e: e.ep_no)
-    if eps:
-        lines = [f"- 第{e.ep_no}集《{e.title}》：{e.summary}" for e in eps]
-        parts.append("【分集大纲】" + sep + sep.join(lines))
+    sections: list[str] = []
+    head: list[str] = []
+    if bible.title:
+        head.append(f"【作品名】{bible.title}")
+    if bible.genre:
+        head.append(f"【题材】{bible.genre}")
+    if bible.logline:
+        head.append(f"【一句话简介】{bible.logline}")
+    if bible.tone:
+        head.append(f"【整体基调】{bible.tone}")
+    if bible.style_guide:
+        head.append(f"【画风/文风指南】{bible.style_guide}")
+    if head:
+        sections.append(sep.join(head))
+    rules = [str(r).strip() for r in bible.rules if str(r).strip()]
+    if rules:
+        sections.append("【写作铁律（必须遵守）】" + sep + sep.join(f"{i + 1}. {r}" for i, r in enumerate(rules)))
     if bible.characters:
         lines = []
         for c in bible.characters:
-            lines.append(
+            row = (
                 f"- {c.name}（{c.role}）：外貌={c.appearance}；性格={c.personality}；"
-                f"说话风格={c.speech_style}；常服={c.default_costume}；背景={c.background}"
+                f"说话风格/口癖={c.speech_style}；常服={c.default_costume}；背景={c.background}"
             )
-        parts.append("【角色设定】" + sep + sep.join(lines))
-    return sep.join(parts)[:max_chars]
+            if c.costume_images:
+                row += "；其他服饰=" + "/".join(str(k) for k in c.costume_images.keys())
+            for anchor_key, label in (("appearance_en", "英文外貌"), ("costume_en", "英文服饰")):
+                anchor_val = str(getattr(c, anchor_key, "") or "").strip()
+                if anchor_val:
+                    row += f"；{label}={anchor_val}"
+            lines.append(row)
+        sections.append("【角色设定（不可更改）】" + sep + sep.join(lines))
+    eps = sorted(bible.outline.episodes, key=lambda e: e.ep_no)
+    if episode_no is not None:
+        for e in eps:
+            if int(e.ep_no) == int(episode_no):
+                block = f"【本集大纲】第{episode_no}集《{e.title}》（必须覆盖全部要点）"
+                beats = _episode_beats(e.summary)
+                if beats:
+                    block += sep + sep.join(f"- B{i + 1} {b}" for i, b in enumerate(beats))
+                sections.append(block)
+                break
+    if bible.worldview:
+        sections.append(f"【世界观】{bible.worldview}")
+    if bible.background:
+        sections.append(f"【故事背景】{bible.background}")
+    if bible.outline.overall:
+        sections.append(f"【总大纲】{bible.outline.overall}")
+    other = [
+        f"- 第{e.ep_no}集《{e.title}》：{e.summary}"
+        for e in eps
+        if episode_no is None or int(e.ep_no) != int(episode_no)
+    ]
+    if other:
+        sections.append("【其他分集大纲（参考）】" + sep + sep.join(other))
+    out: list[str] = []
+    used = 0
+    for sec in sections:
+        remain = max_chars - used - (1 if out else 0)
+        if remain <= 20:
+            break
+        piece = sec if len(sec) <= remain else (sec[: max(0, remain - 1)] + "…")
+        out.append(piece)
+        used += len(piece) + 1
+    return sep.join(out)

@@ -1,18 +1,225 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
+from dataclasses import dataclass, field
 from typing import Any
 
 from pydantic import ValidationError
 
 from ..errors import ContentValidationError
-from ..models.scene import Scene, normalize_scenes
+from ..models.enums import DialogueType
+from ..models.scene import CharacterInScene, Scene, normalize_scenes
 from .client import LLMClient
 from .prompts import CRITIC_SYSTEM_PROMPT, STORYBOARD_SYSTEM_PROMPT, WRITER_SYSTEM_PROMPT
 
+logger = logging.getLogger("agent_video.llm.text_engine")
 
-def parse_scenes(raw: str, episode_id: str) -> list[Scene]:
-    """解析 LLM 输出：支持 {"scenes": [...]}、顶层数组、单镜头对象。校验后强制重写编号。"""
+# ------------------------------------------------------------------
+# 设定锁（确定性校验）：从上下文解析角色卡/大纲要点，对生成结果做代码侧校验
+# ------------------------------------------------------------------
+
+# bible_to_text: "- 林深（主角）：外貌=...；性格=...；说话风格/口癖=...；常服=...；背景=..."
+_BIBLE_CHAR_RE = re.compile(r"^- (?P<name>[^（(]+?)\s*[（(](?P<role>[^）)]*)[）)]：?(?P<body>.*)$")
+# memory.ContextBuilder 的其他角色卡: "[角色] 林深：定位=主角；外貌=..."
+_CARD_CHAR_RE = re.compile(r"^\[角色\]\s*(?P<name>[^：:]+)[：:](?P<body>.*)$")
+# 本集大纲要点: "- B1 男主在雨夜重逢..."
+_BEAT_RE = re.compile(r"^- (?P<beat>B\d+)\s+\S")
+
+GLOBAL_KEY = "__global__"
+
+
+@dataclass
+class CharacterLock:
+    name: str
+    role: str = ""
+    default_costume: str = ""
+    allowed_costumes: list[str] = field(default_factory=list)
+    appearance_en: str = ""
+    costume_en: str = ""
+
+
+@dataclass
+class Locks:
+    characters: dict[str, CharacterLock] = field(default_factory=dict)
+    beats: list[str] = field(default_factory=list)
+
+    @property
+    def active(self) -> bool:
+        return bool(self.characters or self.beats)
+
+
+@dataclass
+class ValidationResult:
+    scenes: list[Scene]
+    issues: dict[str, list[str]] = field(default_factory=dict)
+    fixed: list[str] = field(default_factory=list)
+
+
+def _parse_fields(body: str) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for seg in re.split(r"[；;]", body):
+        if "=" in seg:
+            k, v = seg.split("=", 1)
+        elif "：" in seg:
+            k, v = seg.split("：", 1)
+        else:
+            continue
+        k = k.strip()
+        if k:
+            fields[k] = v.strip()
+    return fields
+
+
+def _lock_from_fields(name: str, body: str, role: str = "") -> CharacterLock:
+    f = _parse_fields(body)
+    default_costume = f.get("常服") or f.get("服饰") or ""
+    allowed: list[str] = []
+    if default_costume:
+        allowed.append(default_costume)
+    for extra in re.split(r"[/、,，]", f.get("其他服饰", "")):
+        extra = extra.strip()
+        if extra and extra not in allowed:
+            allowed.append(extra)
+    return CharacterLock(
+        name=name,
+        role=f.get("定位") or role,
+        default_costume=default_costume,
+        allowed_costumes=allowed,
+        appearance_en=f.get("英文外貌", ""),
+        costume_en=f.get("英文服饰", ""),
+    )
+
+
+def parse_locks(context: str) -> Locks:
+    """从 ContextBuilder 产出的上下文文本中解析角色设定锁与大纲要点编号。
+
+    只认【角色设定】/【本集大纲】段与 [角色] 行，避免把审校问题清单等
+    其他 "- xxx（yyy）" 列表行误当角色卡。
+    """
+    locks = Locks()
+    if not context:
+        return locks
+    section = ""
+    for raw in context.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("【"):
+            if "角色设定" in line:
+                section = "characters"
+            elif "本集大纲" in line:
+                section = "beats"
+            else:
+                section = ""
+            continue
+        if section == "characters":
+            m = _BIBLE_CHAR_RE.match(line)
+            if m:
+                name = m.group("name").strip()
+                if name:
+                    locks.characters[name] = _lock_from_fields(name, m.group("body"), m.group("role").strip())
+                continue
+        elif section == "beats":
+            m = _BEAT_RE.match(line)
+            if m:
+                beat = m.group("beat").upper()
+                if beat not in locks.beats:
+                    locks.beats.append(beat)
+                continue
+        m = _CARD_CHAR_RE.match(line)
+        if m:
+            name = m.group("name").strip()
+            if name and name not in locks.characters:
+                locks.characters[name] = _lock_from_fields(name, m.group("body"))
+    return locks
+
+
+def validate_and_fix(scenes: list[Scene], locks: Locks) -> ValidationResult:
+    """对分镜做确定性校验并自动修复可修项。scenes 会被原地修改。"""
+    issues: dict[str, list[str]] = {}
+    fixed: list[str] = []
+    if not locks.active:
+        return ValidationResult(scenes, issues, fixed)
+
+    covered: set[str] = set()
+    any_covered_field = False
+    known_names = "、".join(locks.characters) if locks.characters else ""
+
+    for sc in scenes:
+        errs: list[str] = []
+        seen_names = []
+        for ch in sc.characters:
+            name = ch.name.strip()
+            if name and name not in seen_names:
+                seen_names.append(name)
+
+        if locks.characters:
+            for name in list(seen_names):
+                if name not in locks.characters:
+                    errs.append(f"角色「{name}」不在角色卡名单（{known_names}）中，禁止新增未设定角色")
+
+            for ch in sc.characters:
+                spec = locks.characters.get(ch.name.strip())
+                if spec is None:
+                    continue
+                costume = ch.costume.strip()
+                if not costume:
+                    if spec.default_costume:
+                        ch.costume = spec.default_costume
+                        fixed.append(f"{sc.scene_id}:{ch.name} 补全缺失 costume -> {spec.default_costume}")
+                    continue
+                if spec.allowed_costumes and costume not in spec.allowed_costumes:
+                    target = spec.default_costume or spec.allowed_costumes[0]
+                    ch.costume = target
+                    fixed.append(f"{sc.scene_id}:{ch.name} costume「{costume}」与角色卡不一致 -> {target}")
+
+            for d in sc.dialogues:
+                spk = (d.speaker or "").strip()
+                if not spk:
+                    if d.type == DialogueType.dialogue:
+                        errs.append(f"对白台词缺少 speaker：「{d.text[:20]}」")
+                    continue
+                if spk in seen_names:
+                    continue
+                spec = locks.characters.get(spk)
+                if spec is not None:
+                    sc.characters.append(
+                        CharacterInScene(name=spk, pose="", expression=d.emotion or "", costume=spec.default_costume)
+                    )
+                    seen_names.append(spk)
+                    fixed.append(f"{sc.scene_id}:台词 speaker「{spk}」自动补入 characters")
+                else:
+                    errs.append(f"台词 speaker「{spk}」不在角色卡名单（{known_names}）中")
+
+            prompt_low = sc.image_prompt.lower()
+            for name in seen_names:
+                spec = locks.characters.get(name)
+                if spec is None:
+                    continue
+                for label, anchor in (("英文外貌", spec.appearance_en), ("英文服饰", spec.costume_en)):
+                    anchor = (anchor or "").strip()
+                    if anchor and anchor.lower() not in prompt_low:
+                        errs.append(f"image_prompt 缺少「{name}」的{label}锚点：{anchor}")
+
+        beats = [str(b).strip().upper() for b in (sc.covered_beats or []) if str(b).strip()]
+        if beats:
+            any_covered_field = True
+            covered.update(beats)
+        if errs:
+            issues[sc.scene_id] = errs
+
+    if locks.beats and any_covered_field:
+        missing = [b for b in locks.beats if b.upper() not in covered]
+        if missing:
+            issues[GLOBAL_KEY] = [
+                "本集大纲要点未覆盖：" + "、".join(missing) + "（请补充/调整镜头，并在 covered_beats 中标注）"
+            ]
+    return ValidationResult(scenes, issues, fixed)
+
+
+def _parse_items(raw: str) -> list[Any]:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -30,6 +237,12 @@ def parse_scenes(raw: str, episode_id: str) -> list[Scene]:
         raise ContentValidationError("JSON 顶层必须是对象或数组")
     if not isinstance(items, list) or not items:
         raise ContentValidationError("scenes 为空")
+    return items
+
+
+def parse_scenes(raw: str, episode_id: str) -> list[Scene]:
+    """解析 LLM 输出：支持 {"scenes": [...]}、顶层数组、单镜头对象。校验后强制重写编号。"""
+    items = _parse_items(raw)
     try:
         scenes = [Scene.model_validate(x) for x in items]
     except ValidationError as exc:
@@ -41,6 +254,107 @@ def parse_scenes(raw: str, episode_id: str) -> list[Scene]:
     return scenes
 
 
+def _self_check_storyboard(locks: Locks) -> str:
+    """分镜 user 消息末尾的硬约束复述（模型对尾部约束最敏感）。"""
+    lines = ["【输出前逐条自检】"]
+    if locks.characters:
+        names = "、".join(locks.characters)
+        lines.append(f"1. 出场角色只能来自：{names}；characters[].costume 必须原样照抄角色卡常服")
+        lines.append("2. 不新增设定外角色/地点/道具；dialogue 的 speaker 必须是本镜头 characters 中的角色名")
+    else:
+        lines.append("1. 不新增设定外角色；dialogue 的 speaker 必须是本镜头 characters 中的角色名")
+    if locks.beats:
+        lines.append(
+            f"2. covered_beats 必须覆盖本集全部要点：{'、'.join(locks.beats)}（每个要点至少出现在一个镜头的 covered_beats 中）"
+        )
+    return "\n" + "\n".join(lines)
+
+
+def _self_check_writer(locks: Locks) -> str:
+    items: list[str] = []
+    if locks.characters:
+        items.append("① 角色外貌/服饰/口癖与角色卡一致")
+        items.append("② 未新增角色卡之外的具名角色")
+    if locks.beats:
+        items.append(f"③ 本集大纲要点 {'、'.join(locks.beats)} 全部写到")
+    if not items:
+        return ""
+    return "\n\n【输出前逐条自检】" + "；".join(items) + "。"
+
+
+def _merge_partial(
+    base: list[Scene],
+    targets: list[Scene],
+    replacements: list[Scene],
+    episode_id: str,
+) -> list[Scene]:
+    """把局部重生成的镜头按 scene_index 写回 base（模型没按 index 返回时按位置对应）。"""
+    if not replacements:
+        return base
+    target_by_index = {t.scene_index: t for t in targets}
+    repl_by_index = {r.scene_index: r for r in replacements}
+    if target_by_index.keys() & repl_by_index.keys():
+        mapping = {idx: repl_by_index[idx] for idx in target_by_index if idx in repl_by_index}
+    else:
+        mapping = {t.scene_index: r for t, r in zip(targets, replacements)}
+    updated = list(base)
+    for pos, sc in enumerate(updated):
+        rep = mapping.get(sc.scene_index)
+        if rep is None:
+            continue
+        data = rep.model_dump(mode="json")
+        data["episode_id"] = episode_id
+        data["scene_index"] = sc.scene_index
+        data["scene_id"] = sc.scene_id
+        updated[pos] = Scene.model_validate(data)
+    return normalize_scenes(updated, episode_id)
+
+
+def _retry_request(
+    system: str,
+    chapter_user: str,
+    scenes: list[Scene],
+    issues: dict[str, list[str]],
+) -> tuple[list[dict[str, Any]], str]:
+    """按 issues 构造下一轮请求：仅有镜头级问题→局部重生成；有全局要点缺失→整集重生成。"""
+    global_errs = issues.get(GLOBAL_KEY) or []
+    scene_issues = {k: v for k, v in issues.items() if k != GLOBAL_KEY}
+    if global_errs or not scene_issues:
+        err_lines = [f"- {e}" for e in global_errs] or [
+            f"- {sid}: {'; '.join(errs)}" for sid, errs in scene_issues.items()
+        ]
+        ask = (
+            "\n\n【上次生成的问题，请整体修正后重新输出完整分镜】\n"
+            + "\n".join(err_lines)
+            + "\n\n请重新输出完整的分镜 JSON 对象 {\"scenes\": [...]}（保持镜头顺序与设定锁一致）。"
+        )
+        return [
+            {"role": "system", "content": system},
+            {"role": "user", "content": chapter_user + ask},
+        ], "full"
+
+    targets = [sc for sc in scenes if sc.scene_id in scene_issues]
+    payload = {
+        "scenes_to_fix": [
+            {
+                "scene_index": sc.scene_index,
+                "problems": scene_issues[sc.scene_id],
+                "scene": sc.model_dump(mode="json"),
+            }
+            for sc in targets
+        ]
+    }
+    ask = (
+        "\n\n【以下镜头未通过设定锁校验，请逐个修正 problems 所列问题】\n"
+        + json.dumps(payload, ensure_ascii=False)
+        + "\n\n只输出这些修正后的镜头，保持相同的 scene_index 顺序，JSON 对象格式 {\"scenes\": [...]}。"
+    )
+    return [
+        {"role": "system", "content": system},
+        {"role": "user", "content": chapter_user + ask},
+    ], "partial"
+
+
 async def storyboard(
     client: LLMClient,
     *,
@@ -50,13 +364,18 @@ async def storyboard(
     context: str = "",
     max_attempts: int = 3,
 ) -> list[Scene]:
-    """分镜转换：解析失败带错误回问（最多 max_attempts 次）。"""
+    """分镜转换：解析失败带错误回问；设定锁校验失败只把问题镜头退回模型局部重生成。"""
+    locks = parse_locks(context)
     system = STORYBOARD_SYSTEM_PROMPT + (f"\n\n角色卡与设定参考：\n{context}" if context else "")
+    chapter_user = chapter_text + _self_check_storyboard(locks)
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system},
-        {"role": "user", "content": chapter_text},
+        {"role": "user", "content": chapter_user},
     ]
     last_err: Exception | None = None
+    scenes: list[Scene] | None = None
+    issues: dict[str, list[str]] = {}
+    mode = "full"
     for attempt in range(max_attempts):
         resp = await client.chat(
             messages,
@@ -66,18 +385,53 @@ async def storyboard(
             temperature=0.2 if attempt == 0 else 0.1,
             max_tokens=8192,
         )
-        try:
-            return parse_scenes(resp.content, episode_id)
-        except ContentValidationError as exc:
-            last_err = exc
-            messages.append({"role": "assistant", "content": resp.content[:8000]})
-            messages.append(
-                {
-                    "role": "user",
-                    "content": f"上次输出不合法：{str(exc)[:500]}。请修正后重新输出合法 JSON 对象 {{\"scenes\": [...]}}。",
-                }
-            )
-    raise ContentValidationError(f"分镜 JSON 解析失败（已重试 {max_attempts} 次）: {last_err}")
+        if mode == "partial" and scenes is not None:
+            targets = [sc for sc in scenes if sc.scene_id in issues]
+            try:
+                items = _parse_items(resp.content)
+                replacements = [Scene.model_validate(x) for x in items]
+            except (ContentValidationError, ValidationError) as exc:
+                last_err = exc
+                logger.warning("分镜局部重生成解析失败，回退整集重生成: %s", exc)
+                messages = [
+                    {"role": "system", "content": system},
+                    {
+                        "role": "user",
+                        "content": chapter_user + "\n\n请重新输出完整的分镜 JSON 对象 {\"scenes\": [...]}。",
+                    },
+                ]
+                mode = "full"
+                continue
+            scenes = _merge_partial(scenes, targets, replacements, episode_id)
+        else:
+            try:
+                scenes = parse_scenes(resp.content, episode_id)
+            except ContentValidationError as exc:
+                last_err = exc
+                messages.append({"role": "assistant", "content": resp.content[:8000]})
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": f"上次输出不合法：{str(exc)[:500]}。请修正后重新输出合法 JSON 对象 {{\"scenes\": [...]}}。",
+                    }
+                )
+                continue
+
+        result = validate_and_fix(scenes, locks)
+        scenes, issues = result.scenes, result.issues
+        if result.fixed:
+            logger.info("分镜设定锁自动修复 %d 处: %s", len(result.fixed), "；".join(result.fixed[:5]))
+        if not issues:
+            return scenes
+        if attempt == max_attempts - 1:
+            break
+        messages, mode = _retry_request(system, chapter_user, scenes, issues)
+
+    if scenes is None:
+        raise ContentValidationError(f"分镜 JSON 解析失败（已重试 {max_attempts} 次）: {last_err}")
+    # 重试用尽仍有问题：保留自动修复后的结果，记录告警不阻断流水线
+    logger.warning("分镜设定锁校验重试 %d 次后仍有问题: %s", max_attempts, issues)
+    return scenes
 
 
 async def generate_chapter(
@@ -88,11 +442,15 @@ async def generate_chapter(
     summary: str,
     context: str = "",
 ) -> str:
+    locks = parse_locks(context)
     system = WRITER_SYSTEM_PROMPT + (f"\n\n人设与前情：\n{context}" if context else "")
     resp = await client.chat(
         [
             {"role": "system", "content": system},
-            {"role": "user", "content": f"请创作 {episode_id} 的正文。本集概要：\n{summary}"},
+            {
+                "role": "user",
+                "content": f"请创作 {episode_id} 的正文。本集概要：\n{summary}{_self_check_writer(locks)}",
+            },
         ],
         task_id=task_id,
         stage="TEXT",

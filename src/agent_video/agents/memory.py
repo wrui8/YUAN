@@ -7,9 +7,37 @@ from ..config import Settings
 from ..db.repo import Repo
 from ..storage.paths import ProjectPaths
 
+_EP_ID_RE = re.compile(r"^\s*ep(?:isode)?[_-]?(\d+)\s*$", re.IGNORECASE)
+
+
+def _episode_no_from_id(*ids: str | None) -> int | None:
+    for k in ids:
+        m = _EP_ID_RE.match(str(k or ""))
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _resolve_episode_no(bible, task_id=None, episode_id=None, lore_query=None) -> int | None:
+    """显式 epNN 优先；否则用摘要/标题匹配分集大纲（避免 ch03 被误当第 3 集）。"""
+    n = _episode_no_from_id(task_id, episode_id)
+    if n is not None:
+        return n
+    q = str(lore_query or "").strip()
+    if not q:
+        return None
+    for e in bible.outline.episodes:
+        s = (e.summary or "").strip()
+        t = (e.title or "").strip()
+        if s and (q.startswith(s[:15]) or s[:15] in q or q in s):
+            return int(e.ep_no)
+        if t and t in q:
+            return int(e.ep_no)
+    return None
+
 
 class ContextBuilder:
-    """上下文组装器：固定前缀（人设/世界观/大纲）→ 检索事实 → 情景摘要 → 当前输入。"""
+    """上下文组装器：固定前缀（框架圣经：角色/铁律/本集大纲）→ 其他角色卡 → 前情 → 事实检索。"""
 
     def __init__(self, repo: Repo, settings: Settings, paths: ProjectPaths | None = None):
         self.repo = repo
@@ -33,35 +61,35 @@ class ContextBuilder:
         task_id: str | None = None,
         episode_id: str | None = None,
         lore_query: str | None = None,
-        max_chars: int = 6000,
+        max_chars: int = 6500,
     ) -> str:
         parts: list[str] = []
+        covered_names: set[str] = set()
         if self.paths is not None:
             try:
                 from ..storage.bible import bible_to_text, load_bible
 
                 bible = load_bible(self.paths)
-                bt = bible_to_text(bible)
+                ep_no = _resolve_episode_no(bible, task_id, episode_id, lore_query)
+                bt = bible_to_text(bible, max_chars=4200, episode_no=ep_no)
                 if bt:
                     parts.append(bt)
-                for ep_key in {str(task_id or ""), str(episode_id or "")}:
-                    m = re.search(r"(\d+)", ep_key)
-                    if not m:
-                        continue
-                    n = int(m.group(1))
-                    for e in bible.outline.episodes:
-                        if int(e.ep_no) == n:
-                            parts.append(f"【本集大纲】第{n}集《{e.title}》：{e.summary}")
-                            break
+                covered_names = {c.name.strip() for c in bible.characters if c.name.strip()}
             except Exception:
                 pass
         for card in self.character_cards():
+            name = str(card.get("name") or "").strip()
+            if name and name in covered_names:
+                continue
             parts.append(
-                "[角色] {name}：外貌={appearance}；性格={personality}；服饰={costume}".format(
-                    name=card.get("name", ""),
+                "[角色] {name}：定位={role}；外貌={appearance}；性格={personality}；口癖={speech}；服饰={costume}；背景={background}".format(
+                    name=name,
+                    role=card.get("role", ""),
                     appearance=card.get("appearance", ""),
                     personality=card.get("personality", ""),
+                    speech=card.get("speech_style", ""),
                     costume=card.get("default_costume", ""),
+                    background=card.get("background", ""),
                 )
             )
         if episode_id:
@@ -76,4 +104,14 @@ class ContextBuilder:
             facts = self.repo.search_canon(self.settings.project_name, lore_query, limit=5)
             for f in facts:
                 parts.append(f"[事实] {f['subject']} {f['predicate']} = {f['value']}")
-        return "\n".join(parts)[:max_chars]
+        # 按块装配（优先保留前面整块），避免全局截断把本集大纲/角色卡从中间切断
+        out: list[str] = []
+        used = 0
+        for part in parts:
+            remain = max_chars - used - (1 if out else 0)
+            if remain <= 20:
+                break
+            piece = part if len(part) <= remain else (part[: max(0, remain - 1)] + "…")
+            out.append(piece)
+            used += len(piece) + 1
+        return "\n".join(out)

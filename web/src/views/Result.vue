@@ -100,9 +100,11 @@ async function rerunScene(id: string) {
       <div class="video-box">
         <video :src="`/media/episodes/${ep}/output/${ep}_1080p.mp4`" controls preload="metadata"></video>
       </div>
-      <div class="muted" style="margin-top: 10px">
-        720p: <a class="link" :href="`/media/episodes/${ep}/output/${ep}_720p.mp4`" target="_blank">下载</a> ·
-        字幕: <a class="link" :href="`/media/episodes/${ep}/subs/${ep}.srt`" target="_blank">SRT</a>
+      <div class="row muted" style="margin-top: 10px">
+        1080p: <a class="link" :href="`/media/episodes/${ep}/output/${ep}_1080p.mp4`" download>下载</a> ·
+        720p: <a class="link" :href="`/media/episodes/${ep}/output/${ep}_720p.mp4`" download>下载</a> ·
+        字幕: <a class="link" :href="`/media/episodes/${ep}/subs/${ep}.srt`" download>SRT</a>
+        <a class="btn small" :href="`/api/episodes/${ep}/export`">导出本集 ZIP</a>
       </div>
     </div>
     <div v-else class="panel muted">成片尚未生成：先完成 声 / 图，再点「生成并合成」。</div>

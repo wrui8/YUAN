@@ -4,12 +4,14 @@ import asyncio
 import json
 import logging
 import os
+import zipfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -336,6 +338,53 @@ def create_app(ctx: AppContext) -> FastAPI:
             return supervisor.delete_chapter(chapter_id)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/chapters/{chapter_id}/export")
+    async def export_chapter(chapter_id: str) -> PlainTextResponse:
+        """导出章节正文为 TXT（UTF-8）。"""
+        ch = ctx.repo.get_chapter(chapter_id)
+        if ch is None:
+            raise HTTPException(status_code=404, detail="chapter not found")
+        title = str(ch.get("title") or chapter_id)
+        payload = f"{title}\n\n{ch.get('text') or ''}\n"
+        fname = f"{chapter_id}_{title}.txt"
+        return PlainTextResponse(
+            payload,
+            headers={
+                "Content-Disposition": (
+                    f"attachment; filename=\"{chapter_id}.txt\"; filename*=UTF-8''{quote(fname)}"
+                )
+            },
+        )
+
+    @app.get("/api/episodes/{task_id}/export")
+    async def export_episode(task_id: str) -> FileResponse:
+        """导出整集 ZIP：成片(1080p/720p) + 字幕 + 图片 + 分镜 script.json。"""
+        ep_dir = ctx.paths.episode_dir(task_id)
+        if not ep_dir.exists():
+            raise HTTPException(status_code=404, detail="episode not found")
+        out_dir = ctx.paths.episode_output_dir(task_id)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        zip_path = out_dir / f"{task_id}_export.zip"
+        tmp = zip_path.with_name(zip_path.name + ".tmp")
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
+            script = ctx.paths.script_json_path(task_id)
+            if script.exists():
+                zf.write(script, arcname="script.json")
+            for sub in ("output", "subs", "images"):
+                d = ep_dir / sub
+                if not d.exists():
+                    continue
+                for f in sorted(d.iterdir()):
+                    if (
+                        not f.is_file()
+                        or f.name.endswith((".tmp", ".zip"))
+                        or f.name == zip_path.name
+                    ):
+                        continue
+                    zf.write(f, arcname=f"{sub}/{f.name}")
+        tmp.replace(zip_path)
+        return FileResponse(zip_path, filename=f"{task_id}_export.zip", media_type="application/zip")
 
     @app.post("/api/chapters/{chapter_id}/continue")
     async def continue_chapter(chapter_id: str) -> dict[str, Any]:

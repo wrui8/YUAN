@@ -122,3 +122,20 @@ def test_api_stage_scoped_run_without_approval(tmp_project, settings):
         assert ctx.repo.get_stage_state("ep01_sc001", "VIDEO")["status"] == "PENDING"
     finally:
         ctx.close()
+
+
+def test_api_delete_chapter(tmp_project, settings):
+    c, ctx = _client(tmp_project, settings, [])
+    try:
+        r = c.post("/api/chapters", json={"title": "临时章", "summary": "s", "text": "正文", "generate": False})
+        assert r.status_code == 200, r.text
+        cid = r.json()["id"]
+        r = c.delete(f"/api/chapters/{cid}")
+        assert r.status_code == 200, r.text
+        assert r.json()["deleted"] == cid
+        assert c.get(f"/api/chapters/{cid}").status_code == 404
+        assert c.get("/api/chapters").json() == []
+        # 重复删除 -> 400
+        assert c.delete(f"/api/chapters/{cid}").status_code == 400
+    finally:
+        ctx.close()

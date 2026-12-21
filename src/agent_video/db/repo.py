@@ -788,6 +788,11 @@ class Repo:
         self.db.execute(f"UPDATE chapters SET {cols} WHERE id = ?", (*fields.values(), chapter_id))
         return self.get_chapter(chapter_id)
 
+    def delete_chapter(self, chapter_id: str) -> bool:
+        """删除章节（episode_chapters 关联随外键级联删除；已生成的分镜/集保留）。"""
+        cur = self.db.execute("DELETE FROM chapters WHERE id = ?", (chapter_id,))
+        return cur.rowcount == 1
+
     def link_episode_chapter(
         self,
         episode_id: str,

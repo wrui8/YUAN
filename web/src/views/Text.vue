@@ -199,6 +199,7 @@ onMounted(() => {
         <button class="btn primary small" @click="saveChapter">保存</button>
         <button class="btn small" :disabled="busy" @click="continueWrite">续写 / 完善正文</button>
         <button class="btn ghost" @click="deleteChapter">删除本章</button>
+        <a class="btn small" :href="`/api/chapters/${current.id}/export`">导出 TXT</a>
         <span class="muted">已用于：</span>
         <span v-for="u in current.used_in || []" :key="u.episode_id" class="tag blue">{{ u.episode_id }}</span>
         <span v-if="!(current.used_in || []).length" class="muted">未入集</span>

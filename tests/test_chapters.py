@@ -139,3 +139,31 @@ def test_api_delete_chapter(tmp_project, settings):
         assert c.delete(f"/api/chapters/{cid}").status_code == 400
     finally:
         ctx.close()
+
+
+def test_api_export_chapter_txt_and_episode_zip(tmp_project, settings):
+    import io
+    import zipfile
+
+    c, ctx = _client(tmp_project, settings, [storyboard_response("ep01", 2)])
+    try:
+        r = c.post("/api/chapters", json={"title": "第一章 雨夜", "summary": "s", "text": "第一章正文内容", "generate": False})
+        assert r.status_code == 200, r.text
+        cid = r.json()["id"]
+        r = c.get(f"/api/chapters/{cid}/export")
+        assert r.status_code == 200
+        assert "第一章正文内容" in r.text
+        assert "attachment" in r.headers.get("content-disposition", "")
+
+        r = c.post("/api/episodes", json={"task_id": "ep01", "summary": "雨夜", "chapter_text": "正文"})
+        assert r.status_code == 200, r.text
+        r = c.get("/api/episodes/ep01/export")
+        assert r.status_code == 200
+        assert r.headers["content-type"].startswith("application/zip")
+        zf = zipfile.ZipFile(io.BytesIO(r.content))
+        assert "script.json" in zf.namelist()
+
+        assert c.get("/api/chapters/nope/export").status_code == 404
+        assert c.get("/api/episodes/nope/export").status_code == 404
+    finally:
+        ctx.close()

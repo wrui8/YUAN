@@ -62,6 +62,7 @@ class ContextBuilder:
         episode_id: str | None = None,
         lore_query: str | None = None,
         max_chars: int = 6500,
+        chapter_id: str | None = None,
     ) -> str:
         parts: list[str] = []
         covered_names: set[str] = set()
@@ -100,6 +101,25 @@ class ContextBuilder:
             s = self.repo.get_episode_summary(task_id)
             if s:
                 parts.append(f"[本集前情] {s}")
+        # 记忆闭环：上一章结尾 + 未回收伏笔（chapter_id 用于续写时排除当前章自身）
+        try:
+            prev = None
+            for ch in reversed(self.repo.list_chapters(self.settings.project_name)):
+                if chapter_id and ch["id"] == chapter_id:
+                    continue
+                if (ch.get("text") or "").strip():
+                    prev = ch
+                    break
+            if prev is not None:
+                tail = (prev["text"] or "").strip()[-500:]
+                parts.append(f"[上一章结尾]《{prev.get('title') or prev['id']}》 {tail}")
+        except Exception:
+            pass
+        try:
+            for f in self.repo.open_foreshadow(self.settings.project_name, limit=6):
+                parts.append(f"[未回收伏笔] {f['subject']}：{f['value']}")
+        except Exception:
+            pass
         if lore_query:
             facts = self.repo.search_canon(self.settings.project_name, lore_query, limit=5)
             for f in facts:

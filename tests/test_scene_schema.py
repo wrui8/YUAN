@@ -177,9 +177,10 @@ def test_validate_and_fix_image_prompt_anchor():
     sc = Scene.model_validate(_lock_scene(1))
     sc.image_prompt = "a man standing in the rain at night"
     res = validate_and_fix([sc], locks)
-    errs = res.issues["ep01_sc001"]
-    assert any("英文外貌" in e and "short black hair" in e for e in errs)
-    assert any("英文服饰" in e and "black trench coat" in e for e in errs)
+    assert res.issues == {}
+    assert "short black hair" in sc.image_prompt
+    assert "black trench coat" in sc.image_prompt
+    assert any("英文锚点" in f for f in res.fixed)
 
 
 @pytest.mark.asyncio
@@ -217,4 +218,60 @@ async def test_generate_chapter_includes_self_check_tail():
     assert text == "正文内容"
     user = llm.calls[0]["messages"][1]["content"]
     assert "输出前逐条自检" in user and "B1" in user
+
+
+@pytest.mark.asyncio
+async def test_generate_chapter_critic_revise_loop():
+    llm = ScriptedLLM(
+        [
+            "初稿正文。",
+            {"verdict": "revise", "issues": [{"severity": "high", "message": "林深台词不符口癖", "suggestion": "改短句"}]},
+            "修订后的正文。",
+            {"verdict": "pass", "issues": []},
+        ]
+    )
+    text = await generate_chapter(llm, task_id="ch01", episode_id="ch01", summary="概要", context=LOCK_CONTEXT)
+    assert text == "修订后的正文。"
+    assert len(llm.calls) == 4
+    assert "林深台词不符口癖" in llm.calls[2]["messages"][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_storyboard_chunks_long_chapter():
+    from agent_video.llm.text_engine import _split_chapter_blocks
+
+    long_text = "".join(
+        f"第{i}句，雨夜霓虹下的重逢让人心头发紧，他握紧伞柄一步步走近。" for i in range(1, 40)
+    )
+    blocks = _split_chapter_blocks(long_text)
+    assert len(blocks) >= 2
+    llm = ScriptedLLM([storyboard_response("ep01", 2) for _ in blocks])
+    scenes = await storyboard(llm, task_id="ep01", episode_id="ep01", chapter_text=long_text)
+    assert len(llm.calls) == len(blocks)
+    assert len(scenes) == 2 * len(blocks)
+    assert [s.scene_index for s in scenes] == list(range(1, 2 * len(blocks) + 1))
+    assert scenes[0].scene_id == "ep01_sc001"
+    assert f"第1/{len(blocks)}块" in llm.calls[0]["messages"][1]["content"]
+    assert "上一块最后镜头摘要" in llm.calls[1]["messages"][1]["content"]
+
+
+@pytest.mark.asyncio
+async def test_review_scenes_thinking_fallback_on_empty():
+    from agent_video.llm.text_engine import review_scenes
+
+    class FallbackLLM:
+        def __init__(self):
+            self.kwargs: list[dict] = []
+
+        async def chat(self, messages, **kwargs):
+            self.kwargs.append(kwargs)
+            if kwargs.get("high_quality"):
+                return LLMResponse(content="", usage={"prompt_tokens": 1, "completion_tokens": 0})
+            return LLMResponse(content=json.dumps({"verdict": "pass", "issues": []}))
+
+    llm = FallbackLLM()
+    report = await review_scenes(llm, task_id="ep01", payload="{}")
+    assert report["verdict"] == "pass"
+    assert llm.kwargs[0].get("high_quality") is True
+    assert not llm.kwargs[1].get("high_quality")
 

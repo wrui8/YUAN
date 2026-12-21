@@ -58,8 +58,19 @@ async def process_scene_image(
             raise PermanentError(f"provider {prefer_provider} 不在 IMAGE chain 中（当前 chain: {chain.fingerprint}）")
         chain = sub
 
-    prompt = f"{settings.art_style_prefix}, {scene.image_prompt}".strip(", ")
     cards = _load_cards(paths)
+    prompt = f"{settings.art_style_prefix}, {scene.image_prompt}".strip(", ")
+    # P5：全片统一英文锚点——同一角色的外貌/常服描述原样拼进生图提示词，保证跨镜头一致
+    for ch in scene.characters:
+        card = cards.get(ch.name)
+        if card is None:
+            continue
+        for anchor in (
+            str(getattr(card, "appearance_en", "") or "").strip(),
+            str(getattr(card, "costume_en", "") or "").strip(),
+        ):
+            if anchor and anchor.lower() not in prompt.lower():
+                prompt = f"{prompt}, {anchor}".strip(", ")
     refs: list[Path] = []
     hints: list[str] = []
     for idx, ch in enumerate(scene.characters):

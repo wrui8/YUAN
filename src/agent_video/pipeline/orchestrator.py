@@ -1,22 +1,25 @@
 from __future__ import annotations
 
 import json
+import logging
 import shutil
 from typing import Any
 
 from ..agents.memory import ContextBuilder
 from ..config import Settings
 from ..db.repo import Repo
-from ..errors import BudgetExceeded, PermanentError
+from ..errors import BudgetExceeded, ContentValidationError, PermanentError
 from ..events.bus import EventBus
-from ..llm.text_engine import generate_chapter, storyboard
+from ..llm.text_engine import extract_chapter_memory, generate_chapter
 from ..models.enums import STAGE_DONE_STATUS
-from ..models.scene import Scene
+from ..models.scene import Scene, normalize_scenes
 from ..providers.base import ENGINE_LABELS
 from ..util import atomic_write_text, now_iso
 from .app_context import AppContext
 from .scheduler import run_stage_scenes
 from .stages import compose_episode, process_scene_image, process_scene_tts, process_scene_video
+
+logger = logging.getLogger("agent_video.pipeline.orchestrator")
 
 _STAGE_KINDS: dict[str, list[str]] = {
     "TTS": ["tts_line", "tts"],
@@ -43,6 +46,84 @@ class Supervisor:
     @property
     def events(self) -> EventBus:
         return self.ctx.events
+
+    # ------------------------------------------------------------ text helpers
+    async def _ensure_anchors(self) -> None:
+        """P5：为缺英文外貌/服饰锚点的角色自动补全（失败不阻断）。"""
+        try:
+            from ..agents.bible_draft import ensure_character_anchors
+
+            await ensure_character_anchors(self.ctx.llm, self.ctx.paths)
+        except Exception as exc:
+            logger.warning("角色英文锚点补全失败（忽略）: %s", exc)
+
+    async def _generate_scenes(
+        self, *, task_id: str, episode_id: str, chapter_text: str, context: str
+    ) -> tuple[list[Scene], dict[str, Any]]:
+        """P3/P4：分镜走 TextGraph（生成 → Critic 审校 → 带问题返工 → 超限接受）。"""
+        from langgraph.checkpoint.memory import MemorySaver
+
+        from ..agents.graph.text_graph import run_text_graph
+
+        res = await run_text_graph(
+            self.ctx,
+            episode_id=episode_id,
+            chapter_text=chapter_text,
+            context=context,
+            max_attempts=2,
+            task_id=task_id,
+            checkpointer=MemorySaver(),
+        )
+        critic = res.get("critic") or {}
+        self.events.publish(
+            "storyboard.critic",
+            {
+                "verdict": critic.get("verdict", ""),
+                "issues": len(critic.get("issues") or []),
+                "attempts": int(res.get("attempt") or 0),
+                "status": res.get("status", ""),
+            },
+            task_id=task_id,
+        )
+        raw = res.get("scenes") or []
+        if not raw:
+            raise ContentValidationError(f"分镜生成失败: {res.get('error') or res.get('status')}")
+        scenes = normalize_scenes([Scene.model_validate(x) for x in raw], episode_id)
+        return scenes, critic
+
+    async def _extract_memory(self, chapter_id: str, text: str, context: str) -> None:
+        """P6：章节生成后自动抽取 canon 事实/伏笔/摘要写入记忆库（失败不阻断）。"""
+        if not (text or "").strip():
+            return
+        try:
+            data = await extract_chapter_memory(
+                self.ctx.llm, task_id=chapter_id, chapter_text=text, context=context
+            )
+        except Exception as exc:
+            logger.warning("章节记忆抽取失败（不阻断）: %s", exc)
+            return
+        summary = (data.get("summary") or "").strip()
+        if summary:
+            try:
+                self.repo.upsert_episode_summary(chapter_id, summary[:1000])
+            except Exception:
+                pass
+        for fact in data.get("facts") or []:
+            try:
+                self.repo.add_canon_fact(
+                    self.settings.project_name,
+                    fact["subject"],
+                    fact["predicate"],
+                    fact["value"],
+                    source_scene=chapter_id,
+                )
+            except Exception:
+                continue
+        for kw in data.get("resolved_foreshadow") or []:
+            try:
+                self.repo.resolve_foreshadow(self.settings.project_name, kw)
+            except Exception:
+                continue
 
     # -------------------------------------------------------------- recovery
     def recover(self) -> int:
@@ -73,6 +154,7 @@ class Supervisor:
         )
         repo.update_task(task_id, stage="TEXT")
         self.events.publish("task.status", {"status": "TEXT_GENERATING"}, task_id=task_id)
+        await self._ensure_anchors()
         context = ContextBuilder(repo, self.settings, self.ctx.paths).project_context(
             episode_id=task_id, lore_query=summary
         )
@@ -81,8 +163,8 @@ class Supervisor:
                 chapter_text = await generate_chapter(
                     self.ctx.llm, task_id=task_id, episode_id=task_id, summary=summary, context=context
                 )
-            scenes = await storyboard(
-                self.ctx.llm, task_id=task_id, episode_id=task_id, chapter_text=chapter_text, context=context
+            scenes, critic = await self._generate_scenes(
+                task_id=task_id, episode_id=task_id, chapter_text=chapter_text, context=context
             )
         except Exception as exc:
             repo.set_task_status(task_id, "FAILED")
@@ -114,7 +196,7 @@ class Supervisor:
         )
         repo.set_task_status(task_id, "TEXT_DONE", stage="TEXT")
         self.events.publish("task.status", {"status": "TEXT_DONE", "scenes": len(scenes)}, task_id=task_id)
-        return {"task_id": task_id, "scenes": len(scenes), "status": "TEXT_DONE"}
+        return {"task_id": task_id, "scenes": len(scenes), "status": "TEXT_DONE", "critic": critic}
 
     def approve(self, task_id: str) -> dict[str, Any]:
         task = self.repo.get_task(task_id)
@@ -149,12 +231,16 @@ class Supervisor:
         if repo.get_chapter(cid):
             raise PermanentError(f"章节已存在: {cid}")
         text_final = text if text is not None else ""
-        if text is None and generate:
+        gen_context = ""
+        generated = text is None and generate
+        if generated:
             if not summary:
                 raise PermanentError("生成正文需要先提供 summary（本章概要）")
-            context = ContextBuilder(repo, self.settings, self.ctx.paths).project_context(lore_query=summary)
+            gen_context = ContextBuilder(repo, self.settings, self.ctx.paths).project_context(
+                lore_query=summary, chapter_id=cid
+            )
             text_final = await generate_chapter(
-                self.ctx.llm, task_id=cid, episode_id=cid, summary=summary, context=context
+                self.ctx.llm, task_id=cid, episode_id=cid, summary=summary, context=gen_context
             )
         ch = repo.create_chapter(
             cid,
@@ -165,6 +251,8 @@ class Supervisor:
             text=text_final,
             status=status,
         )
+        if generated:
+            await self._extract_memory(cid, text_final, gen_context)
         self.events.publish("chapter.created", {"chapter_id": cid, "chapter_no": ch["chapter_no"]})
         return ch
 
@@ -174,7 +262,7 @@ class Supervisor:
         if row is None:
             raise PermanentError(f"章节不存在: {chapter_id}")
         context = ContextBuilder(repo, self.settings, self.ctx.paths).project_context(
-            lore_query=row.get("summary") or ""
+            lore_query=row.get("summary") or "", chapter_id=chapter_id
         )
         tail = (row.get("text") or "")[-1500:]
         ask = "请按人设与本章概要续写/完善本章正文（直接输出完整正文）。"
@@ -190,6 +278,7 @@ class Supervisor:
             context=context,
         )
         updated = repo.update_chapter(chapter_id, text=new_text, status="DRAFT")
+        await self._extract_memory(chapter_id, new_text, context)
         self.events.publish("chapter.updated", {"chapter_id": chapter_id})
         return updated or row
 
@@ -271,16 +360,13 @@ class Supervisor:
             repo.set_task_status(task_id, "FAILED")
             raise PermanentError("章节正文为空，无法生成分镜")
         summary_use = summary or "；".join((c.get("summary") or c.get("title") or c["id"]) for c in chapters)
+        await self._ensure_anchors()
         context = ContextBuilder(repo, self.settings, self.ctx.paths).project_context(
             episode_id=task_id, lore_query=summary_use
         )
         try:
-            scenes = await storyboard(
-                self.ctx.llm,
-                task_id=task_id,
-                episode_id=task_id,
-                chapter_text=chapter_text,
-                context=context,
+            scenes, critic = await self._generate_scenes(
+                task_id=task_id, episode_id=task_id, chapter_text=chapter_text, context=context
             )
         except Exception as exc:
             repo.set_task_status(task_id, "FAILED")
@@ -310,7 +396,13 @@ class Supervisor:
         self.events.publish(
             "task.status", {"status": "TEXT_DONE", "scenes": len(scenes), "chapters": ids}, task_id=task_id
         )
-        return {"task_id": task_id, "chapter_ids": ids, "scenes": len(scenes), "status": "TEXT_DONE"}
+        return {
+            "task_id": task_id,
+            "chapter_ids": ids,
+            "scenes": len(scenes),
+            "status": "TEXT_DONE",
+            "critic": critic,
+        }
 
     # ------------------------------------------------------------ scene edits
     def edit_scene(self, scene_id: str, new_scene: Scene) -> bool:

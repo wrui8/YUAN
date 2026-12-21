@@ -660,6 +660,46 @@ class Repo:
             (project, like, like, like, limit),
         )
 
+    def list_canon_facts(
+        self,
+        project: str,
+        *,
+        predicate: str | None = None,
+        status: str | None = None,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        sql = "SELECT id, subject, predicate, value, source_scene, status FROM canon_facts WHERE project = ?"
+        params: list[Any] = [project]
+        if predicate:
+            sql += " AND predicate = ?"
+            params.append(predicate)
+        if status:
+            sql += " AND status = ?"
+            params.append(status)
+        sql += " ORDER BY id DESC LIMIT ?"
+        params.append(limit)
+        return self.db.query(sql, params)
+
+    def open_foreshadow(self, project: str, limit: int = 8) -> list[dict[str, Any]]:
+        """未回收伏笔（predicate='伏笔' 且 status != 'RESOLVED'）。"""
+        return self.db.query(
+            "SELECT id, subject, predicate, value, source_scene, status FROM canon_facts "
+            "WHERE project = ? AND predicate = '伏笔' AND status != 'RESOLVED' ORDER BY id DESC LIMIT ?",
+            (project, limit),
+        )
+
+    def resolve_foreshadow(self, project: str, keyword: str) -> int:
+        """把匹配关键词的未回收伏笔标记为 RESOLVED。"""
+        kw = (keyword or "").strip()
+        if not kw:
+            return 0
+        cur = self.db.execute(
+            "UPDATE canon_facts SET status = 'RESOLVED' WHERE project = ? AND predicate = '伏笔' "
+            "AND status != 'RESOLVED' AND (value LIKE ? OR subject LIKE ?)",
+            (project, f"%{kw}%", f"%{kw}%"),
+        )
+        return cur.rowcount or 0
+
     # ---------------------------------------------------------------- summaries
     def upsert_episode_summary(self, episode_id: str, summary: str) -> None:
         self.db.execute(

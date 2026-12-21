@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 from ..config import Settings
 from ..db.repo import Repo
@@ -35,6 +36,25 @@ class ContextBuilder:
         max_chars: int = 6000,
     ) -> str:
         parts: list[str] = []
+        if self.paths is not None:
+            try:
+                from ..storage.bible import bible_to_text, load_bible
+
+                bible = load_bible(self.paths)
+                bt = bible_to_text(bible)
+                if bt:
+                    parts.append(bt)
+                for ep_key in {str(task_id or ""), str(episode_id or "")}:
+                    m = re.search(r"(\d+)", ep_key)
+                    if not m:
+                        continue
+                    n = int(m.group(1))
+                    for e in bible.outline.episodes:
+                        if int(e.ep_no) == n:
+                            parts.append(f"【本集大纲】第{n}集《{e.title}》：{e.summary}")
+                            break
+            except Exception:
+                pass
         for card in self.character_cards():
             parts.append(
                 "[角色] {name}：外貌={appearance}；性格={personality}；服饰={costume}".format(

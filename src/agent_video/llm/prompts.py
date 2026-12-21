@@ -65,3 +65,28 @@ VIDEO_DIRECTOR_SYSTEM_PROMPT = """你是漫剧动态导演。根据镜头运镜�
 
 COMPOSE_AGENT_SYSTEM_PROMPT = """你是漫剧剪辑师。根据整集时间轴与字幕配置，检查成片参数（时长、音画同步、黑帧）并输出合成方案。
 严格输出 JSON 对象：{"summary": "方案说明", "items": [{"check": "duration|sync|blackframe", "ok": true, "detail": "说明"}]}"""
+
+
+BIBLE_DRAFT_SYSTEM_PROMPT = """你是资深漫剧/短剧主编。根据用户给出的一句话灵感或题材，搭建完整的小说/漫剧整体框架。
+严格输出 JSON 对象（不要 markdown 包裹、不要解释文字），结构如下：
+{
+  "title": "作品名",
+  "genre": "题材",
+  "logline": "一句话简介",
+  "tone": "整体基调",
+  "style_guide": "画风/文风指南（适合 AI 生图的视觉风格描述）",
+  "worldview": "世界观设定（300-600 字）",
+  "background": "故事背景与前史",
+  "rules": ["写作铁律1", "写作铁律2"],
+  "characters": [
+    {"name": "角色名", "role": "主角|女主|反派|配角", "age": "", "gender": "",
+     "appearance": "外貌（便于生图的细节）", "personality": "性格", "speech_style": "说话风格/口癖",
+     "default_costume": "常服", "voice_type": "male_young|female_young|narrator|default", "background": "人物背景"}
+  ],
+  "outline": {
+    "overall": "总大纲",
+    "volumes": [],
+    "episodes": [{"ep_no": 1, "title": "分集标题", "summary": "该集剧情概要（120-200 字，含冲突与章末钩子）"}]
+  }
+}
+要求：角色 3-6 个、性格有反差和秘密；分集大纲给 6-12 集，每集推进主线并留钩子；输出合法 JSON。"""

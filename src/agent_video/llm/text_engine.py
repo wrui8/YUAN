@@ -12,7 +12,13 @@ from ..errors import ContentValidationError
 from ..models.enums import DialogueType
 from ..models.scene import CharacterInScene, Scene, normalize_scenes
 from .client import LLMClient
-from .prompts import CRITIC_SYSTEM_PROMPT, STORYBOARD_SYSTEM_PROMPT, WRITER_SYSTEM_PROMPT
+from .prompts import (
+    CHAPTER_CRITIC_SYSTEM_PROMPT,
+    CRITIC_SYSTEM_PROMPT,
+    MEMORY_EXTRACT_SYSTEM_PROMPT,
+    STORYBOARD_SYSTEM_PROMPT,
+    WRITER_SYSTEM_PROMPT,
+)
 
 logger = logging.getLogger("agent_video.llm.text_engine")
 
@@ -194,14 +200,19 @@ def validate_and_fix(scenes: list[Scene], locks: Locks) -> ValidationResult:
                     errs.append(f"台词 speaker「{spk}」不在角色卡名单（{known_names}）中")
 
             prompt_low = sc.image_prompt.lower()
+            add_anchors: list[str] = []
             for name in seen_names:
                 spec = locks.characters.get(name)
                 if spec is None:
                     continue
-                for label, anchor in (("英文外貌", spec.appearance_en), ("英文服饰", spec.costume_en)):
+                for anchor in (spec.appearance_en, spec.costume_en):
                     anchor = (anchor or "").strip()
-                    if anchor and anchor.lower() not in prompt_low:
-                        errs.append(f"image_prompt 缺少「{name}」的{label}锚点：{anchor}")
+                    if anchor and anchor.lower() not in prompt_low and anchor not in add_anchors:
+                        add_anchors.append(anchor)
+            if add_anchors:
+                base_prompt = sc.image_prompt.strip().rstrip(",，")
+                sc.image_prompt = (f"{base_prompt}, " + ", ".join(add_anchors)).strip(", ") if base_prompt else ", ".join(add_anchors)
+                fixed.append(f"{sc.scene_id}:image_prompt 自动补全英文锚点 {', '.join(add_anchors)}")
 
         beats = [str(b).strip().upper() for b in (sc.covered_beats or []) if str(b).strip()]
         if beats:
@@ -355,19 +366,92 @@ def _retry_request(
     ], "partial"
 
 
-async def storyboard(
+CHUNK_THRESHOLD_CHARS = 700  # 超过此长度的章节正文按块生成（每块约 8-10 个镜头）
+CHUNK_MAX_CHARS = 650
+
+
+async def _chat_json(
+    client: LLMClient,
+    messages: list[dict[str, Any]],
+    *,
+    task_id: str | None,
+    stage: str = "TEXT",
+    json_mode: bool = True,
+    temperature: float = 0.2,
+    max_tokens: int = 8192,
+    prefer_thinking: bool = True,
+):
+    """质量优先：先走思考模式（high_quality）；返回空/失败则自动回退非思考模式。"""
+    if prefer_thinking:
+        try:
+            resp = await client.chat(
+                messages,
+                task_id=task_id,
+                stage=stage,
+                json_mode=json_mode,
+                high_quality=True,
+                max_tokens=max_tokens,
+            )
+            if (resp.content or "").strip():
+                return resp
+            logger.warning("思考模式返回空内容，回退非思考模式")
+        except Exception as exc:
+            logger.warning("思考模式调用失败，回退非思考模式: %s", exc)
+    return await client.chat(
+        messages,
+        task_id=task_id,
+        stage=stage,
+        json_mode=json_mode,
+        temperature=temperature,
+        max_tokens=min(max_tokens, 8192),
+    )
+
+
+def _split_chapter_blocks(text: str, max_chars: int = CHUNK_MAX_CHARS) -> list[str]:
+    """按句末标点/换行切分长章节为适合单次分镜的原文块（每块约 8-10 个镜头）。"""
+    text = (text or "").strip()
+    if len(text) <= max_chars:
+        return [text] if text else []
+    sentences = [s.strip() for s in re.split(r"(?<=[。！？!?…])|\n+", text) if s and s.strip()]
+    blocks: list[str] = []
+    cur: list[str] = []
+    cur_len = 0
+    for sent in sentences:
+        if cur and cur_len + len(sent) > max_chars:
+            blocks.append("".join(cur))
+            cur, cur_len = [], 0
+        cur.append(sent)
+        cur_len += len(sent)
+    if cur:
+        blocks.append("".join(cur))
+    return blocks
+
+
+def _block_prev_summary(scenes: list[Scene]) -> str:
+    """上一块最后 2 个镜头的摘要（保证跨块衔接、避免重复生成）。"""
+    lines: list[str] = []
+    for sc in scenes[-2:]:
+        desc = (sc.scene_description or sc.image_prompt or "").strip()[:120]
+        dlg = "；".join(f"{d.speaker or '旁白'}：{d.text}" for d in sc.dialogues[:2])
+        line = f"- {desc}"
+        if dlg:
+            line += f"（台词：{dlg[:120]}）"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+async def _generate_block_scenes(
     client: LLMClient,
     *,
     task_id: str,
     episode_id: str,
-    chapter_text: str,
-    context: str = "",
-    max_attempts: int = 3,
+    system: str,
+    user_content: str,
+    locks: Locks,
+    max_attempts: int,
 ) -> list[Scene]:
-    """分镜转换：解析失败带错误回问；设定锁校验失败只把问题镜头退回模型局部重生成。"""
-    locks = parse_locks(context)
-    system = STORYBOARD_SYSTEM_PROMPT + (f"\n\n角色卡与设定参考：\n{context}" if context else "")
-    chapter_user = chapter_text + _self_check_storyboard(locks)
+    """单块分镜生成：JSON 失败回问 + 设定锁校验 + 问题镜头局部重生成。"""
+    chapter_user = user_content
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system},
         {"role": "user", "content": chapter_user},
@@ -377,11 +461,10 @@ async def storyboard(
     issues: dict[str, list[str]] = {}
     mode = "full"
     for attempt in range(max_attempts):
-        resp = await client.chat(
+        resp = await _chat_json(
+            client,
             messages,
             task_id=task_id,
-            stage="TEXT",
-            json_mode=True,
             temperature=0.2 if attempt == 0 else 0.1,
             max_tokens=8192,
         )
@@ -434,6 +517,97 @@ async def storyboard(
     return scenes
 
 
+async def storyboard(
+    client: LLMClient,
+    *,
+    task_id: str,
+    episode_id: str,
+    chapter_text: str,
+    context: str = "",
+    max_attempts: int = 3,
+) -> list[Scene]:
+    """分镜转换：长章节按块生成；解析/设定锁失败只退回问题镜头局部重生成。"""
+    locks = parse_locks(context)
+    system = STORYBOARD_SYSTEM_PROMPT + (f"\n\n角色卡与设定参考：\n{context}" if context else "")
+
+    if len((chapter_text or "").strip()) > CHUNK_THRESHOLD_CHARS:
+        blocks = _split_chapter_blocks(chapter_text, CHUNK_MAX_CHARS)
+        block_locks = Locks(characters=locks.characters, beats=[])  # 要点覆盖在整集合并后统一校验
+        all_scenes: list[Scene] = []
+        prev_summary = ""
+        for i, block in enumerate(blocks):
+            header = f"【本块原文（第{i + 1}/{len(blocks)}块）】\n"
+            if prev_summary:
+                header = "【上一块最后镜头摘要（衔接用，不要重复生成）】\n" + prev_summary + "\n\n" + header
+            block_user = (
+                header
+                + block
+                + _self_check_storyboard(block_locks)
+                + "\n请只生成本块原文对应的镜头（不要重复上一块已出现的镜头），scene_index 按本块顺序编号。"
+            )
+            block_scenes = await _generate_block_scenes(
+                client,
+                task_id=task_id,
+                episode_id=episode_id,
+                system=system,
+                user_content=block_user,
+                locks=block_locks,
+                max_attempts=max_attempts,
+            )
+            all_scenes.extend(block_scenes)
+            prev_summary = _block_prev_summary(block_scenes)
+        scenes = normalize_scenes(all_scenes, episode_id)
+        covered = {str(b).strip().upper() for sc in scenes for b in (sc.covered_beats or []) if str(b).strip()}
+        if locks.beats and covered:
+            missing = [b for b in locks.beats if b not in covered]
+            if missing:
+                logger.warning("分块生成后本集大纲要点未覆盖: %s", missing)
+        return scenes
+
+    chapter_user = chapter_text + _self_check_storyboard(locks)
+    return await _generate_block_scenes(
+        client,
+        task_id=task_id,
+        episode_id=episode_id,
+        system=system,
+        user_content=chapter_user,
+        locks=locks,
+        max_attempts=max_attempts,
+    )
+
+
+async def review_chapter(
+    client: LLMClient,
+    *,
+    task_id: str,
+    chapter_text: str,
+    summary: str = "",
+    context: str = "",
+) -> dict[str, Any]:
+    """章节正文审校（OOC/口癖/大纲要点/事实一致性），返回 ReviewReport 形状的 dict。"""
+    system = CHAPTER_CRITIC_SYSTEM_PROMPT + (f"\n\n设定与大纲：\n{context}" if context else "")
+    user = f"本集概要：\n{summary}\n\n正文：\n{chapter_text[:8000]}"
+    resp = await _chat_json(
+        client,
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        task_id=task_id,
+        json_mode=True,
+        temperature=0.1,
+        max_tokens=8192,
+        prefer_thinking=True,
+    )
+    try:
+        data = json.loads(resp.content or "")
+    except json.JSONDecodeError as exc:
+        raise ContentValidationError(f"章节审校 JSON 解析失败: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ContentValidationError("章节审校顶层必须是 JSON 对象")
+    return data
+
+
 async def generate_chapter(
     client: LLMClient,
     *,
@@ -441,25 +615,55 @@ async def generate_chapter(
     episode_id: str,
     summary: str,
     context: str = "",
+    enable_review: bool = True,
+    max_revise: int = 1,
 ) -> str:
+    """写正文：生成 → Critic 审校 → verdict=revise 带问题清单返工（最多 max_revise 轮）。"""
     locks = parse_locks(context)
     system = WRITER_SYSTEM_PROMPT + (f"\n\n人设与前情：\n{context}" if context else "")
-    resp = await client.chat(
-        [
-            {"role": "system", "content": system},
-            {
-                "role": "user",
-                "content": f"请创作 {episode_id} 的正文。本集概要：\n{summary}{_self_check_writer(locks)}",
-            },
-        ],
-        task_id=task_id,
-        stage="TEXT",
-        temperature=0.7,
-        max_tokens=4096,
-    )
-    text = (resp.content or "").strip()
-    if not text:
-        raise ContentValidationError("章节正文为空")
+    user_base = f"请创作 {episode_id} 的正文。本集概要：\n{summary}{_self_check_writer(locks)}"
+
+    async def _write(ask: str) -> str:
+        resp = await client.chat(
+            [
+                {"role": "system", "content": system},
+                {"role": "user", "content": ask},
+            ],
+            task_id=task_id,
+            stage="TEXT",
+            temperature=0.7,
+            max_tokens=4096,
+        )
+        text = (resp.content or "").strip()
+        if not text:
+            raise ContentValidationError("章节正文为空")
+        return text
+
+    text = await _write(user_base)
+    if not enable_review:
+        return text
+    for rnd in range(max_revise + 1):
+        try:
+            report = await review_chapter(
+                client, task_id=task_id, chapter_text=text, summary=summary, context=context
+            )
+        except Exception as exc:
+            logger.warning("章节审校失败（保留当前正文）: %s", exc)
+            return text
+        verdict = str(report.get("verdict") or "pass").lower()
+        issues = [i for i in (report.get("issues") or []) if isinstance(i, dict)]
+        if verdict == "pass" or not issues:
+            return text
+        if rnd >= max_revise:
+            logger.warning("章节审校 %d 轮后仍为 %s，保留当前正文: %s", rnd + 1, verdict, issues[:3])
+            return text
+        lines = [
+            f"- [{i.get('severity', '')}] {i.get('message', '')}（建议：{i.get('suggestion', '')}）"
+            for i in issues[:12]
+        ]
+        text = await _write(
+            user_base + "\n\n【审校问题清单，请修正后重新输出完整正文】\n" + "\n".join(lines)
+        )
     return text
 
 
@@ -472,18 +676,64 @@ async def review_scenes(
 ) -> dict[str, Any]:
     """CriticAgent 风格的单轮审校调用，返回原始 dict（由调用方按 ReviewReport 校验）。"""
     system = CRITIC_SYSTEM_PROMPT + (f"\n\n角色卡与设定：\n{context}" if context else "")
-    resp = await client.chat(
+    resp = await _chat_json(
+        client,
         [
             {"role": "system", "content": system},
             {"role": "user", "content": payload},
         ],
         task_id=task_id,
-        stage="TEXT",
         json_mode=True,
         temperature=0.1,
-        max_tokens=4096,
+        max_tokens=8192,
+        prefer_thinking=True,
     )
     try:
         return json.loads(resp.content)
     except json.JSONDecodeError as exc:
         raise ContentValidationError(f"审校 JSON 解析失败: {exc}") from exc
+
+
+async def extract_chapter_memory(
+    client: LLMClient,
+    *,
+    task_id: str,
+    chapter_text: str,
+    context: str = "",
+) -> dict[str, Any]:
+    """章节记忆抽取：摘要 + canon 事实 + 已回收伏笔（供下一章生成注入）。"""
+    system = MEMORY_EXTRACT_SYSTEM_PROMPT + (f"\n\n角色卡与设定：\n{context}" if context else "")
+    user = f"章节正文：\n{chapter_text[:6000]}"
+    resp = await _chat_json(
+        client,
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        task_id=task_id,
+        json_mode=True,
+        temperature=0.2,
+        max_tokens=4096,
+        prefer_thinking=False,
+    )
+    try:
+        data = json.loads(resp.content or "")
+    except json.JSONDecodeError as exc:
+        raise ContentValidationError(f"记忆抽取 JSON 解析失败: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ContentValidationError("记忆抽取顶层必须是 JSON 对象")
+    facts: list[dict[str, str]] = []
+    for f in data.get("facts") or []:
+        if not isinstance(f, dict):
+            continue
+        subject = str(f.get("subject") or "").strip()
+        predicate = str(f.get("predicate") or "").strip()
+        value = str(f.get("value") or "").strip()
+        if subject and predicate and value:
+            facts.append({"subject": subject, "predicate": predicate, "value": value})
+    resolved = [str(x).strip() for x in (data.get("resolved_foreshadow") or []) if str(x).strip()]
+    return {
+        "summary": str(data.get("summary") or "").strip(),
+        "facts": facts,
+        "resolved_foreshadow": resolved,
+    }

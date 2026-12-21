@@ -71,13 +71,47 @@ SHOWRUNNER_SYSTEM_PROMPT = """你是漫剧总编剧。根据用户提供的题�
 输出 JSON 对象，格式：{"summary": "总体说明", "items": [{"kind": "character|world|outline", "name": "名称", "content": "内容"}]}
 严格输出合法 JSON，不要 markdown 包裹或额外解释。"""
 
-CRITIC_SYSTEM_PROMPT = """你是漫剧审校（只读质检）。检查分镜/剧情 JSON 是否存在：
-- 人设 OOC、与前文或事实库矛盾
+CRITIC_SYSTEM_PROMPT = """你是漫剧审校（只读质检）。对照上下文的【角色设定】【本集大纲】【写作铁律】逐项检查分镜 JSON：
+- 人设 OOC：角色的外貌、服饰（costume）、性格、说话风格/口癖与角色卡不一致
+- 出现角色卡名单之外的具名角色，或台词 speaker 不在本镜头 characters 中
+- 【本集大纲】要点 B1/B2/... 有遗漏（对照各镜头 covered_beats）
+- 与【写作铁律】冲突、与前文/Critic 上下文/事实库矛盾
 - 枚举值非法（shot_type / camera_move / dialogue.type）
-- 台词为空、镜头缺少画面描述或 image_prompt
-- 剧情连续性、时间线错误
+- 台词为空、镜头缺少画面描述或 image_prompt、剧情连续性/时间线错误
 严格输出 JSON 对象：{"verdict": "pass|revise|reject", "issues": [{"severity": "low|medium|high", "scene_id": "镜头ID或null", "message": "问题", "suggestion": "修复建议"}]}
-可用工具只读查询角色卡、前文与事实库；不要编造不存在的事实。"""
+issues 要具体到镜头并给出可执行的修复建议；没有问题时返回 {"verdict": "pass", "issues": []}。不要编造不存在的事实。"""
+
+CHAPTER_CRITIC_SYSTEM_PROMPT = """你是网文审校（只读质检）。对照上下文的【角色设定】【本集大纲】【写作铁律】检查章节正文：
+- 人设 OOC：角色的外貌、服饰、性格、口癖（speech_style）与角色卡不一致
+- 【本集大纲】要点 B1/B2/... 遗漏或与概要明显不符
+- 出现角色卡名单之外的具名角色，或新增与主线无关的支线
+- 与上下文事实库/前文矛盾、时间线错误
+严格输出 JSON 对象：{"verdict": "pass|revise|reject", "issues": [{"severity": "low|medium|high", "scene_id": null, "message": "问题", "suggestion": "修复建议"}]}
+没有问题时返回 {"verdict": "pass", "issues": []}。"""
+
+MEMORY_EXTRACT_SYSTEM_PROMPT = """你是漫剧档案员。阅读最新一章正文，抽取后续创作必须保持一致的事实与伏笔。
+严格输出 JSON 对象（不要 markdown 包裹、不要解释文字）：
+{
+  "summary": "本章剧情摘要（100 字以内，含章末钩子）",
+  "facts": [
+    {"subject": "角色名或事物名", "predicate": "外貌|服饰|口癖|关系|能力|时间线|事件|伏笔", "value": "具体事实"}
+  ],
+  "resolved_foreshadow": ["本章已回收的旧伏笔关键词（没有则空数组）"]
+}
+要求：
+- facts 只记明确写出、后续必须一致的硬事实（外貌/服饰/关系/时间线/伏笔），不要记氛围描写
+- 伏笔用 predicate="伏笔"，subject 写核心人物或物件（如"铜铃"），value 写伏笔内容
+- resolved_foreshadow 写被本章揭晓/回收的旧伏笔的关键词或原文片段；没有则输出空数组"""
+
+CHAR_ANCHOR_SYSTEM_PROMPT = """你是 AI 生图提示词美术指导。为每个角色生成稳定的英文视觉锚点（后续每个镜头的 image_prompt 都会原样复用，保证同一角色长得一样）。
+严格输出 JSON 对象（不要 markdown 包裹、不要解释文字）：
+{"characters": [{"name": "角色名", "appearance_en": "英文外貌锚点", "costume_en": "英文常服锚点"}]}
+要求：
+- appearance_en：年龄/发型发色/瞳色/五官/体型等固定特征，英文名词短语，不超过 12 个词
+- costume_en：常服的颜色/材质/款式等固定特征，英文名词短语，不超过 10 个词
+- 直接使用给定外貌与常服的中文描述翻译提炼，不要凭空添加原文没有的特征"""
+
+
 
 ART_DIRECTOR_SYSTEM_PROMPT = """你是漫剧美术指导。根据分镜与角色设定，决定参考图选择与生图提示词优化方案，并对生图结果做质检（崩脸/串色/构图）。
 严格输出 JSON 对象：{"summary": "方案说明", "items": [{"scene_id": "镜头ID", "action": "generate|retry|accept", "reason": "原因", "prompt": "可选优化后的英文 prompt"}]}"""
@@ -105,8 +139,10 @@ BIBLE_DRAFT_SYSTEM_PROMPT = """你是资深漫剧/短剧主编。根据用户给
   "rules": ["写作铁律1", "写作铁律2"],
   "characters": [
     {"name": "角色名", "role": "主角|女主|反派|配角", "age": "", "gender": "",
-     "appearance": "外貌（便于生图的细节）", "personality": "性格", "speech_style": "说话风格/口癖",
-     "default_costume": "常服", "voice_type": "male_young|female_young|narrator|default", "background": "人物背景"}
+     "appearance": "外貌（便于生图的细节）", "appearance_en": "外貌英文锚点（短名词短语，生图统一复用）",
+     "personality": "性格", "speech_style": "说话风格/口癖",
+     "default_costume": "常服", "costume_en": "常服英文锚点（短名词短语）",
+     "voice_type": "male_young|female_young|narrator|default", "background": "人物背景"}
   ],
   "outline": {
     "overall": "总大纲",

@@ -40,6 +40,18 @@ class VoiceProfile(BaseModel):
 class VoiceProfiles:
     """voice_profiles.json 的读写包装：voice_type -> VoiceProfile。"""
 
+    # 新音色类型在项目 voice_profiles.json 未配置时的同性别近邻回退（避免男声退成 default 女声）
+    FALLBACKS: dict[str, tuple[str, ...]] = {
+        "male_child": ("male_teen", "male_young"),
+        "male_teen": ("male_young",),
+        "male_middle": ("male_young",),
+        "male_old": ("male_middle", "male_young"),
+        "female_child": ("female_teen", "female_young"),
+        "female_teen": ("female_young",),
+        "female_middle": ("female_young",),
+        "female_old": ("female_middle", "female_young"),
+    }
+
     def __init__(self, profiles: dict[str, VoiceProfile] | None = None):
         self.profiles: dict[str, VoiceProfile] = profiles or {}
 
@@ -54,6 +66,9 @@ class VoiceProfiles:
     def get(self, voice_type: str) -> VoiceProfile:
         if voice_type in self.profiles:
             return self.profiles[voice_type]
+        for alt in self.FALLBACKS.get(voice_type, ()):
+            if alt in self.profiles:
+                return self.profiles[alt]
         if "default" in self.profiles:
             return self.profiles["default"]
         return VoiceProfile(voice_id=voice_type or "default")

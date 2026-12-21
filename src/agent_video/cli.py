@@ -52,11 +52,22 @@ def cmd_init(
         print(f"配置已存在: {cfg_path}")
     vp_path = root / "voice_profiles.json"
     if not vp_path.exists():
+        def _vp(voice_id: str) -> dict:
+            return {"provider": "local_tts", "voice_id": voice_id, "emotion_map": {}, "speed": 1.0, "volume": 0.9}
+
         vp_template = {
-            "default": {"provider": "local_tts", "voice_id": "zf_xiaoxiao", "emotion_map": {}, "speed": 1.0, "volume": 0.9},
-            "male_young": {"provider": "local_tts", "voice_id": "zm_yunxi", "emotion_map": {}, "speed": 1.0, "volume": 0.9},
-            "female_young": {"provider": "local_tts", "voice_id": "zf_xiaoxiao", "emotion_map": {}, "speed": 1.0, "volume": 0.9},
-            "narrator": {"provider": "local_tts", "voice_id": "zf_xiaobei", "emotion_map": {}, "speed": 1.0, "volume": 0.9},
+            "default": _vp("zf_xiaoxiao"),
+            "male_child": _vp("zm_yunxia"),
+            "female_child": _vp("zf_xiaoyi"),
+            "male_teen": _vp("zm_yunxia"),
+            "female_teen": _vp("zf_xiaoyi"),
+            "male_young": _vp("zm_yunxi"),
+            "female_young": _vp("zf_xiaoxiao"),
+            "male_middle": _vp("zm_yunjian"),
+            "female_middle": _vp("zf_xiaoni"),
+            "male_old": _vp("zm_yunyang"),
+            "female_old": _vp("zf_xiaoni"),
+            "narrator": _vp("zf_xiaobei"),
         }
         atomic_write_text(vp_path, json.dumps(vp_template, ensure_ascii=False, indent=2))
         print(f"已写入音色映射模板 {vp_path}（按实际音色修改 voice_id）")

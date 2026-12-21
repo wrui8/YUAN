@@ -96,6 +96,30 @@ def test_bible_api_get_put_draft(tmp_project, settings):
         ctx.close()
 
 
+def test_voice_profiles_fallback_for_new_types(tmp_path):
+    from agent_video.models.character import VoiceProfiles
+
+    p = tmp_path / "voice_profiles.json"
+    p.write_text(
+        json.dumps(
+            {
+                "default": {"provider": "local_tts", "voice_id": "zf_xiaoxiao"},
+                "male_young": {"provider": "local_tts", "voice_id": "zm_yunxi"},
+                "female_young": {"provider": "local_tts", "voice_id": "zf_xiaoxiao"},
+                "narrator": {"provider": "local_tts", "voice_id": "zf_xiaobei"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    vp = VoiceProfiles.load(p)
+    assert vp.get("male_old").voice_id == "zm_yunxi"  # 老年男 -> 回退青年男
+    assert vp.get("male_middle").voice_id == "zm_yunxi"
+    assert vp.get("female_teen").voice_id == "zf_xiaoxiao"  # 少女 -> 回退青年女
+    assert vp.get("narrator").voice_id == "zf_xiaobei"
+    assert vp.get("unknown_type").voice_id == "zf_xiaoxiao"  # 未知 -> default
+
+
 def test_episode_beats_ignores_quote_residue():
     from agent_video.storage.bible import _episode_beats
 

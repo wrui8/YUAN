@@ -96,6 +96,13 @@ def test_bible_api_get_put_draft(tmp_project, settings):
         ctx.close()
 
 
+def test_episode_beats_ignores_quote_residue():
+    from agent_video.storage.bible import _episode_beats
+
+    beats = _episode_beats("良一深拜入米威门下。米威说：“舍，从今日起你归我管。”章末，莫心自鸣。")
+    assert beats == ["良一深拜入米威门下", "米威说：“舍，从今日起你归我管", "章末，莫心自鸣"]
+
+
 def test_context_builder_injects_prev_chapter_and_foreshadow(tmp_project, settings):
     ctx = build_context(tmp_project, settings=settings, llm=ScriptedLLM())
     try:

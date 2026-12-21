@@ -17,6 +17,7 @@ const icon = (d: string) =>
   `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 
 const mainTabs = [
+  { path: "/bible", label: "框架", svg: "<svg viewBox='0 0 24 24'><path d='M12 3l9 5-9 5-9-5z'/><path d='M3 13l9 5 9-5'/></svg>" },
   { path: "/text", label: "文", svg: "<svg viewBox='0 0 24 24'><path d='M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z'/><path d='M8 7.5h8M8 11h6'/></svg>" },
   { path: "/audio", label: "声", svg: "<svg viewBox='0 0 24 24'><path d='M4 10v4M8 7v10M12 4v16M16 8v8M20 11v2'/></svg>" },
   { path: "/image", label: "图", svg: "<svg viewBox='0 0 24 24'><rect x='3' y='4' width='18' height='16' rx='3'/><circle cx='9' cy='10' r='1.6'/><path d='M21 16l-5-5-8 8'/></svg>" },

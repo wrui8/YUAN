@@ -86,10 +86,11 @@ class DeepSeekClient:
         using_thinking = False
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
-            payload["temperature"] = min(float(temperature), 0.2)
-        elif high_quality or reasoning_effort:
+        if high_quality or reasoning_effort:
             payload["reasoning_effort"] = reasoning_effort or "high"
             using_thinking = True  # 思考模式下 temperature 等参数无效，不传
+        elif json_mode:
+            payload["temperature"] = min(float(temperature), 0.2)
         else:
             payload["temperature"] = float(temperature)
         if tools:

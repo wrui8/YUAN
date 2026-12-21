@@ -70,6 +70,10 @@ class ChapterUpdateBody(BaseModel):
     status: str | None = None
 
 
+class BibleDraftBody(BaseModel):
+    premise: str = Field(min_length=1)
+
+
 class StoryboardBody(BaseModel):
     chapter_ids: list[str] | None = None
     episode_id: str | None = None
@@ -254,6 +258,31 @@ def create_app(ctx: AppContext) -> FastAPI:
     async def run_episode(task_id: str, body: RunBody | None = None) -> dict[str, Any]:
         try:
             return await supervisor.run_episode(task_id, stages=body.stages if body else None)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    # ------------------------------------------------------- 框架（项目圣经）API
+    @app.get("/api/bible")
+    async def get_bible() -> dict[str, Any]:
+        from ..storage.bible import load_bible
+
+        return load_bible(ctx.paths).model_dump(mode="json")
+
+    @app.put("/api/bible")
+    async def put_bible(body: dict[str, Any]) -> dict[str, Any]:
+        from ..storage.bible import ProjectBible, save_bible
+
+        try:
+            saved = save_bible(ctx.paths, ProjectBible.model_validate(body))
+            ctx.events.publish("bible.saved", {"characters": [c.name for c in saved.characters]})
+            return saved.model_dump(mode="json")
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/bible/draft")
+    async def draft_bible(body: BibleDraftBody) -> dict[str, Any]:
+        try:
+            return await supervisor.draft_bible(body.premise)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

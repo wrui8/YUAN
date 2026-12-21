@@ -124,6 +124,14 @@ class Supervisor:
         self.events.publish("task.status", {"status": "APPROVED"}, task_id=task_id)
         return updated or task
 
+    async def draft_bible(self, premise: str) -> dict[str, Any]:
+        """框架 Tab：按一句话灵感生成完整框架草案（世界观/角色/分集大纲）。"""
+        from ..agents.bible_draft import draft_bible as _draft
+
+        data = await _draft(self.ctx.llm, premise=premise)
+        self.events.publish("bible.drafted", {"title": data.get("title", "")})
+        return data
+
     # ---------------------------------------------------- 文模块：章节（章维度）
     async def create_chapter(
         self,

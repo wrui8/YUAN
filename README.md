@@ -55,6 +55,7 @@ agent-video worker --worker-id w1 # 心跳进程
 # 1. 启动 Docker Desktop（需先打开并等 daemon 就绪）
 # 2. 构建并启动（挂载已有项目目录；默认挂载 ./data，首次自动 init）
 $env:YUAN_PROJECT_DIR = "D:\ai-projects\my-drama"
+$env:YUAN_PORT = "8010"                     # 可选：本机 8000 被占用时换宿主机端口
 docker compose up -d --build
 docker compose logs -f          # 看日志
 # 3. 浏览器打开 http://127.0.0.1:8000

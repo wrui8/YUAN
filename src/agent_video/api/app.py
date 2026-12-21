@@ -454,10 +454,17 @@ def create_app(ctx: AppContext) -> FastAPI:
             headers={"Cache-Control": "public, max-age=31536000, immutable"},
         )
 
-    web_candidates = [
-        ctx.root / "web" / "dist",
-        Path(__file__).resolve().parents[3] / "web" / "dist",
-    ]
+    web_candidates = []
+    env_web = os.environ.get("AV_WEB_DIST")
+    if env_web:
+        web_candidates.append(Path(env_web))
+    web_candidates.extend(
+        [
+            ctx.root / "web" / "dist",
+            Path.cwd() / "web" / "dist",  # Docker 镜像 WORKDIR /app 下的构建产物
+            Path(__file__).resolve().parents[3] / "web" / "dist",  # 源码仓库根目录运行
+        ]
+    )
     for web_dist in web_candidates:
         if web_dist.exists() and (web_dist / "index.html").exists():
             app.mount("/", StaticFiles(directory=str(web_dist), html=True), name="web")

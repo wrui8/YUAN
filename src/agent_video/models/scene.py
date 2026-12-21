@@ -39,6 +39,7 @@ class Scene(BaseModel):
     scene_description: str = ""
     image_prompt: str = ""
     dialogues: list[Dialogue] = Field(default_factory=list)
+    covered_beats: list[str] = Field(default_factory=list)
 
 
 class SceneList(BaseModel):

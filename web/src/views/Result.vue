@@ -90,6 +90,7 @@ async function rerunScene(id: string) {
             </td>
             <td><button class="btn ghost" :disabled="busy" @click="rerunScene(row.scene_id)">重跑</button></td>
           </tr>
+          <tr v-if="!scenes.length"><td colspan="6">该分集还没有镜头</td></tr>
         </tbody>
       </table>
     </div>

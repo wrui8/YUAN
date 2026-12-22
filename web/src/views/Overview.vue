@@ -65,6 +65,9 @@ onMounted(load);
           <td>{{ Number(t.cost_actual || 0).toFixed(3) }}</td>
           <td>{{ t.updated_at }}</td>
         </tr>
+        <tr v-if="!data.tasks.length">
+          <td colspan="5">还没有任务 · 到「文」新建章节并生成分镜，或用「一条龙」一键跑全流程</td>
+        </tr>
       </tbody>
     </table>
   </div>

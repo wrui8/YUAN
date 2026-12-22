@@ -78,6 +78,7 @@ async function rerun(id: string) {
         <span class="muted">选中后点卡片「重跑」即以该引擎出图（旧图归档 history/，规范路径不变）</span>
       </div>
     </div>
+    <div v-if="!scenes.length" class="panel muted">该分集还没有镜头</div>
     <div class="grid">
       <div v-for="row in scenes" :key="row.scene_id" class="img-card">
         <div class="row" style="justify-content: space-between">

@@ -197,10 +197,12 @@ onMounted(load);
 
 <style scoped>
 .char-card {
-  border: 1px solid var(--stroke);
+  border: 1px solid var(--line);
   border-radius: 12px;
   padding: 12px;
   margin-bottom: 10px;
-  background: rgba(7, 11, 24, 0.35);
+  background: rgba(148, 163, 204, 0.035);
+  transition: border-color 0.2s, background 0.2s;
 }
+.char-card:hover { border-color: var(--line-2); background: rgba(148, 163, 204, 0.055); }
 </style>

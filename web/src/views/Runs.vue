@@ -30,7 +30,7 @@ onMounted(load);
         <tr><th>Run</th><th>集</th><th>Agent</th><th>阶段</th><th>状态</th><th>步数</th><th>Tokens</th><th>开始时间</th></tr>
       </thead>
       <tbody>
-        <tr v-for="r in runs" :key="r.id" class="clickable" @click="open(r)">
+        <tr v-for="r in runs" :key="r.id" class="clickable" :class="{ selected: selected && selected.id === r.id }" @click="open(r)">
           <td>{{ r.id }}</td>
           <td>{{ r.task_id }}</td>
           <td>{{ r.agent }}</td>
@@ -56,4 +56,5 @@ onMounted(load);
 
 <style scoped>
 .clickable { cursor: pointer; }
+.clickable.selected, .clickable.selected:hover { background: rgba(124, 140, 255, 0.12); }
 </style>

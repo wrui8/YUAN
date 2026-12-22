@@ -3,18 +3,11 @@ import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 const route = useRoute();
-const sseStatus = ref("connecting");
+const sseStatus = ref<"connecting" | "connected" | "reconnecting">("connecting");
 let es: EventSource | null = null;
-let rafId = 0;
-let dots: any[] = [];
 
 const dock = ref<HTMLElement | null>(null);
 const indicator = ref<HTMLElement | null>(null);
-const spot = ref<HTMLElement | null>(null);
-const stars = ref<HTMLCanvasElement | null>(null);
-
-const icon = (d: string) =>
-  `<svg viewBox="0 0 24 24"><path d="${d}"/></svg>`;
 
 const mainTabs = [
   { path: "/bible", label: "框架", svg: "<svg viewBox='0 0 24 24'><path d='M12 3l9 5-9 5-9-5z'/><path d='M3 13l9 5 9-5'/></svg>" },
@@ -46,100 +39,34 @@ watch(
   async () => {
     await nextTick();
     moveIndicator();
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0 });
   },
 );
-
-// ---------- 星点粒子网络 ----------
-function resizeStars() {
-  const canvas = stars.value;
-  if (!canvas) return;
-  canvas.width = window.innerWidth;
-  canvas.height = window.innerHeight;
-}
-function tickStars() {
-  const canvas = stars.value;
-  if (!canvas) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  for (const d of dots) {
-    d.x += d.vx;
-    d.y += d.vy;
-    if (d.x < 0 || d.x > canvas.width) d.vx *= -1;
-    if (d.y < 0 || d.y > canvas.height) d.vy *= -1;
-    ctx.beginPath();
-    ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(${d.hue},.55)`;
-    ctx.fill();
-  }
-  for (let i = 0; i < dots.length; i++) {
-    for (let j = i + 1; j < dots.length; j++) {
-      const dx = dots[i].x - dots[j].x;
-      const dy = dots[i].y - dots[j].y;
-      const dist = Math.hypot(dx, dy);
-      if (dist < 130) {
-        ctx.beginPath();
-        ctx.moveTo(dots[i].x, dots[i].y);
-        ctx.lineTo(dots[j].x, dots[j].y);
-        ctx.strokeStyle = `rgba(129,140,248,${(1 - dist / 130) * 0.16})`;
-        ctx.lineWidth = 0.6;
-        ctx.stroke();
-      }
-    }
-  }
-  rafId = requestAnimationFrame(tickStars);
-}
-function onMouseMove(e: MouseEvent) {
-  if (!spot.value) return;
-  spot.value.style.setProperty("--spot-x", e.clientX + "px");
-  spot.value.style.setProperty("--spot-y", e.clientY + "px");
-}
 
 onMounted(async () => {
   es = new EventSource("/api/events");
   es.onopen = () => (sseStatus.value = "connected");
   es.onerror = () => (sseStatus.value = "reconnecting");
-
-  resizeStars();
-  const count = Math.min(80, Math.floor((window.innerWidth * window.innerHeight) / 22000));
-  dots = Array.from({ length: count }, () => ({
-    x: Math.random() * window.innerWidth,
-    y: Math.random() * window.innerHeight,
-    vx: (Math.random() - 0.5) * 0.22,
-    vy: (Math.random() - 0.5) * 0.22,
-    r: Math.random() * 1.4 + 0.5,
-    hue: Math.random() > 0.5 ? "103,232,249" : "167,139,250",
-  }));
-  tickStars();
-  window.addEventListener("resize", resizeStars);
   window.addEventListener("resize", moveIndicator);
-  document.addEventListener("mousemove", onMouseMove);
   await nextTick();
   moveIndicator();
 });
 
 onUnmounted(() => {
   es?.close();
-  cancelAnimationFrame(rafId);
-  window.removeEventListener("resize", resizeStars);
   window.removeEventListener("resize", moveIndicator);
-  document.removeEventListener("mousemove", onMouseMove);
 });
 </script>
 
 <template>
   <div class="aurora"></div>
   <div class="grid-bg"></div>
-  <canvas id="stars" ref="stars"></canvas>
-  <div class="beams"><i></i><i></i><i></i><i></i></div>
-  <div class="spot" ref="spot"></div>
-  <div class="scanlines"></div>
 
   <header class="topbar">
     <div class="logo">
       <div class="logo-mark">元</div>
       <div class="logo-text">YUAN<b>作</b></div>
+      <span class="logo-ver">v2.0</span>
     </div>
 
     <div class="dock-wrap">
@@ -168,18 +95,11 @@ onUnmounted(() => {
       >
         <span class="ico" v-html="t.svg"></span>{{ t.label }}
       </RouterLink>
-      <div class="sse-badge"><i></i>SSE</div>
+      <div class="sse-badge" :class="{ off: sseStatus !== 'connected' }">
+        <i></i>{{ sseStatus === "connected" ? "实时连接" : sseStatus === "reconnecting" ? "重连中" : "连接中" }}
+      </div>
     </div>
   </header>
-
-  <div class="hud-strip">
-    <span class="hud-item"><i></i> SYS ONLINE</span>
-    <span class="hud-item">CORE <b>YUAN作 v2.0</b></span>
-    <span class="hud-item">AGENTS <b>8</b></span>
-    <span class="hud-item">DUAL ENGINE <b>LOCAL + CLOUD</b></span>
-    <span class="hud-item">BUDGET GUARD <b>ACTIVE</b></span>
-    <span class="hud-item ticker">// TEXT → TTS → IMAGE → VIDEO → COMPOSE // 章≠集 解耦架构 // SSE {{ sseStatus }}</span>
-  </div>
 
   <main class="main">
     <RouterView v-slot="{ Component }">
@@ -188,7 +108,8 @@ onUnmounted(() => {
       </div>
     </RouterView>
     <div class="footer-note">
-      YUAN作 · 本地运行 · <a href="/docs" target="_blank">API Docs</a>
+      YUAN作 · AI 漫剧自动化生产流水线 ·
+      <a href="/docs" target="_blank">API Docs</a>
     </div>
   </main>
 </template>

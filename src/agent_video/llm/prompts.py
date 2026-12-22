@@ -142,7 +142,8 @@ BIBLE_DRAFT_SYSTEM_PROMPT = """你是资深漫剧/短剧主编。根据用户给
      "appearance": "外貌（便于生图的细节）", "appearance_en": "外貌英文锚点（短名词短语，生图统一复用）",
      "personality": "性格", "speech_style": "说话风格/口癖",
      "default_costume": "常服", "costume_en": "常服英文锚点（短名词短语）",
-     "voice_type": "male_young|female_young|narrator|default", "background": "人物背景"}
+     "voice_type": "default|male_child|female_child|male_teen|female_teen|male_young|female_young|male_middle|female_middle|male_old|female_old|narrator（按角色年龄性别选择）",
+     "background": "人物背景"}
   ],
   "outline": {
     "overall": "总大纲",

@@ -137,6 +137,7 @@ function dlgText(scene: any): string {
               </template>
             </td>
           </tr>
+          <tr v-if="!allScenes.length"><td colspan="7">该分集还没有镜头</td></tr>
         </tbody>
       </table>
     </div>

@@ -148,11 +148,15 @@ def save_bible(paths, bible: ProjectBible) -> ProjectBible:
 
 
 def _episode_beats(summary: str) -> list[str]:
-    """把本集大纲概要按句拆成可检查的要点 B1/B2/..."""
+    """把本集大纲概要按句拆成可检查的要点 B1/B2/...（过滤引号等纯标点残片）。"""
     text = (summary or "").strip()
     if not text:
         return []
-    chunks = [c.strip() for c in re.split(r"[。！？!?；;\n]+", text) if c.strip()]
+    chunks: list[str] = []
+    for part in re.split(r"[。！？!?；;\n]+", text):
+        c = part.strip().strip("“”‘’\"'「」『』…— ").strip()
+        if c and re.search(r"[0-9A-Za-z一-鿿]", c):
+            chunks.append(c)
     return chunks or [text]
 
 

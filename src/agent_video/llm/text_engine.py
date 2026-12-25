@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -368,6 +369,21 @@ def _retry_request(
 
 CHUNK_THRESHOLD_CHARS = 700  # 超过此长度的章节正文按块生成（每块约 8-10 个镜头）
 CHUNK_MAX_CHARS = 650
+_THINKING_SKIP_SEC = 600  # 思考模式返回空/失败后，该 client 冷却期内不再优先思考（避免每次空耗一次调用）
+
+
+def _thinking_unreliable(client: LLMClient) -> bool:
+    try:
+        return time.monotonic() < float(getattr(client, "_thinking_skip_until", 0.0) or 0.0)
+    except Exception:
+        return False
+
+
+def _mark_thinking_unreliable(client: LLMClient) -> None:
+    try:
+        setattr(client, "_thinking_skip_until", time.monotonic() + _THINKING_SKIP_SEC)
+    except Exception:
+        pass
 
 
 async def _chat_json(
@@ -382,7 +398,7 @@ async def _chat_json(
     prefer_thinking: bool = True,
 ):
     """质量优先：先走思考模式（high_quality）；返回空/失败则自动回退非思考模式。"""
-    if prefer_thinking:
+    if prefer_thinking and not _thinking_unreliable(client):
         try:
             resp = await client.chat(
                 messages,
@@ -394,9 +410,11 @@ async def _chat_json(
             )
             if (resp.content or "").strip():
                 return resp
-            logger.warning("思考模式返回空内容，回退非思考模式")
+            logger.warning("思考模式返回空内容，回退非思考模式（%d 分钟内不再优先思考）", _THINKING_SKIP_SEC // 60)
+            _mark_thinking_unreliable(client)
         except Exception as exc:
             logger.warning("思考模式调用失败，回退非思考模式: %s", exc)
+            _mark_thinking_unreliable(client)
     return await client.chat(
         messages,
         task_id=task_id,
@@ -543,7 +561,7 @@ async def storyboard(
                 header
                 + block
                 + _self_check_storyboard(block_locks)
-                + "\n请只生成本块原文对应的镜头（不要重复上一块已出现的镜头），scene_index 按本块顺序编号。"
+                + "\n请只生成本块原文对应的镜头（8-10 个，最多 12 个；不要重复上一块已出现的镜头），scene_index 按本块顺序编号。"
             )
             block_scenes = await _generate_block_scenes(
                 client,

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
-import { api, post, promptDialog, put, toast } from "../api";
+import { api, confirmDialog, post, promptDialog, put, toast } from "../api";
 
 const saving = ref(false);
 const drafting = ref(false);
@@ -203,6 +203,35 @@ function blank() {
   };
 }
 const bible = reactive<any>(blank());
+const splitting = ref(false);
+
+async function splitOutline() {
+  splitting.value = true;
+  try {
+    const r = await post("/api/bible/parse-outline", { text: bible.outline.overall || "" });
+    if (!r.count) {
+      toast("没有在总大纲里识别到「第N集《标题》概要」格式的分集，可把分集大纲文字贴到「总大纲」后再试", "warn");
+      return;
+    }
+    const existing = (bible.outline.episodes || []).filter(
+      (e: any) => String(e.title || "").trim() || String(e.summary || "").trim(),
+    );
+    if (existing.length) {
+      const ok = await confirmDialog({
+        title: "覆盖现有分集大纲？",
+        message: `识别到 ${r.count} 集，将替换现有的 ${existing.length} 条分集大纲（点「保存框架」后才写入）。`,
+        okText: "替换",
+      });
+      if (!ok) return;
+    }
+    bible.outline.episodes = r.episodes;
+    toast(`已解析 ${r.count} 集，请检查后点「保存框架」`);
+  } catch (e: any) {
+    toast(e, "err");
+  } finally {
+    splitting.value = false;
+  }
+}
 
 function applyBible(data: any) {
   Object.assign(bible, blank(), {
@@ -352,9 +381,12 @@ onMounted(load);
     <div class="row" style="margin-bottom: 10px">
       <strong>分集大纲</strong>
       <button class="btn small" @click="addEpisode">＋ 添加分集</button>
-      <span class="muted">「文」Tab 新建章节时可从分集大纲一键预填概要</span>
+      <button class="btn small" :disabled="splitting" title="把「总大纲」里的「第N集《标题》概要…」文字自动拆成多集分集大纲" @click="splitOutline">
+        {{ splitting ? "解析中…" : "从总大纲拆成多集" }}
+      </button>
+      <span class="muted">「文」Tab 新建章节时可从分集大纲一键预填概要；批量生成按此列表逐集生成</span>
     </div>
-    <textarea class="textarea" rows="3" v-model="bible.outline.overall" placeholder="总大纲（主线 / 冲突 / 结局走向）"></textarea>
+    <textarea class="textarea" rows="3" v-model="bible.outline.overall" placeholder="总大纲（主线 / 冲突 / 结局走向；也可按「第1集《标题》概要…」逐集粘贴，点上方按钮自动拆分）"></textarea>
     <div v-for="(ep, i) in bible.outline.episodes" :key="i" class="row" style="margin-top: 10px; align-items: flex-start">
       <input class="input" type="number" style="width: 70px" v-model.number="ep.ep_no" />
       <input class="input" style="width: 200px" v-model="ep.title" placeholder="分集标题" />

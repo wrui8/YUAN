@@ -120,6 +120,33 @@ def test_voice_profiles_fallback_for_new_types(tmp_path):
     assert vp.get("unknown_type").voice_id == "zf_xiaoxiao"  # 未知 -> default
 
 
+def test_parse_outline_episodes_from_overall():
+    from agent_video.storage.bible import parse_outline_episodes
+
+    text = "第1集《云门初启》 第一句。第二句。\n\n第2集《莫心初鸣》 开始。\n第10集《认主》 终局。"
+    eps = parse_outline_episodes(text)
+    assert [e.ep_no for e in eps] == [1, 2, 10]
+    assert eps[0].title == "云门初启" and "第一句" in eps[0].summary
+    assert eps[1].title == "莫心初鸣"
+    assert parse_outline_episodes("没有分集标记") == []
+    eps2 = parse_outline_episodes("第1集：雨夜\n正文一。\n第2集 无标题概要")
+    assert eps2[0].title == "雨夜" and "正文一" in eps2[0].summary
+    assert eps2[1].ep_no == 2 and eps2[1].summary == "无标题概要"
+
+
+def test_api_parse_outline_endpoint(tmp_project, settings):
+    c, ctx = _client(tmp_project, settings, [])
+    try:
+        r = c.post("/api/bible/parse-outline", json={"text": "第1集《云门初启》 开篇。\n第2集《莫心初鸣》 继续。"})
+        assert r.status_code == 200, r.text
+        d = r.json()
+        assert d["count"] == 2
+        assert [e["ep_no"] for e in d["episodes"]] == [1, 2]
+        assert d["episodes"][0]["title"] == "云门初启"
+    finally:
+        ctx.close()
+
+
 def test_episode_beats_ignores_quote_residue():
     from agent_video.storage.bible import _episode_beats
 

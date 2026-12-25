@@ -96,6 +96,10 @@ class BatchBody(BaseModel):
     ep_nos: list[int] | None = None
 
 
+class ParseOutlineBody(BaseModel):
+    text: str | None = None
+
+
 def _sse_progress(event: dict[str, Any]) -> str:
     if "payload_json" in event:  # 来自 DB 补发
         etype = event.get("event_type", "message")
@@ -298,6 +302,15 @@ def create_app(ctx: AppContext) -> FastAPI:
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
+    @app.post("/api/bible/parse-outline")
+    async def parse_outline(body: ParseOutlineBody | None = None) -> dict[str, Any]:
+        """把「第N集《标题》正文…」文本拆成多集分集大纲（不落库，由前端确认后保存）。"""
+        from ..storage.bible import load_bible, parse_outline_episodes
+
+        text = body.text if body is not None and body.text is not None else load_bible(ctx.paths).outline.overall
+        episodes = parse_outline_episodes(text or "")
+        return {"episodes": [e.model_dump(mode="json") for e in episodes], "count": len(episodes)}
+
     # ------------------------------------------------------- 文模块：章节 API
     @app.get("/api/chapters")
     async def list_chapters() -> list[dict[str, Any]]:
@@ -433,9 +446,11 @@ def create_app(ctx: AppContext) -> FastAPI:
     # ------------------------------------------------------- 批量生成（大纲驱动）
     @app.get("/api/batch/plan")
     async def batch_plan() -> dict[str, Any]:
+        _, parsed_from_overall = supervisor.outline_episodes()
         return {
             "episodes": supervisor.batch_plan(),
             "running_job": supervisor.latest_batch_job(running_only=True),
+            "outline_parsed_from_overall": parsed_from_overall,
         }
 
     @app.get("/api/batch/latest")

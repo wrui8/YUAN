@@ -147,6 +147,50 @@ def save_bible(paths, bible: ProjectBible) -> ProjectBible:
     return bible
 
 
+_OUTLINE_EP_RE = re.compile(r"第\s*(\d+)\s*集\s*(?:[《【「]\s*(?P<bracket>[^》】」\n]*?)\s*[》】」])?")
+
+
+def parse_outline_episodes(text: str) -> list[OutlineEpisode]:
+    """从「第N集《标题》正文…」形式的总大纲文本解析出分集大纲列表（自动拆分多集）。"""
+    raw = (text or "").strip()
+    if not raw:
+        return []
+    matches = list(_OUTLINE_EP_RE.finditer(raw))
+    if not matches:
+        return []
+    seen: set[int] = set()
+    episodes: list[OutlineEpisode] = []
+    for i, m in enumerate(matches):
+        ep_no = int(m.group(1))
+        if ep_no in seen:
+            continue
+        seen.add(ep_no)
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(raw)
+        chunk = raw[start:end].strip()
+        title = (m.group("bracket") or "").strip()
+        if not title and chunk:
+            mm = re.match(r"^[:：]\s*([^\n。！？]{1,20})\s*[。！？\n]?", chunk)
+            if mm:
+                title = mm.group(1).strip()
+                chunk = chunk[mm.end():].strip()
+        summary = re.sub(r"^[\s:：]+", "", chunk).strip()
+        if title and summary.startswith(title):
+            summary = summary[len(title):].lstrip("：: \n")
+        if not summary and not title:
+            continue
+        episodes.append(OutlineEpisode(ep_no=ep_no, title=title, summary=summary))
+    return sorted(episodes, key=lambda e: e.ep_no)
+
+
+def usable_outline_episodes(bible: ProjectBible) -> list[OutlineEpisode]:
+    """过滤掉空白占位项后的有效分集大纲。"""
+    return sorted(
+        [e for e in bible.outline.episodes if (e.title or "").strip() or (e.summary or "").strip()],
+        key=lambda e: int(e.ep_no),
+    )
+
+
 def _episode_beats(summary: str) -> list[str]:
     """把本集大纲概要按句拆成可检查的要点 B1/B2/...（过滤引号等纯标点残片）。"""
     text = (summary or "").strip()

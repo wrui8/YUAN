@@ -266,6 +266,55 @@ async def test_polish_chapter_validation(tmp_project, settings):
 
 
 @pytest.mark.asyncio
+async def test_batch_auto_parses_outline_from_overall(tmp_project, settings):
+    import asyncio
+
+    from agent_video.storage.bible import ProjectBible, load_bible, save_bible
+
+    llm = ScriptedLLM(
+        [
+            "第一章正文。",
+            {"verdict": "pass", "issues": []},
+            {"summary": "", "facts": [], "resolved_foreshadow": []},
+            "第二章正文。",
+            {"verdict": "pass", "issues": []},
+            {"summary": "", "facts": [], "resolved_foreshadow": []},
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    sup = Supervisor(ctx)
+    try:
+        save_bible(
+            ctx.paths,
+            ProjectBible.model_validate(
+                {
+                    "title": "测试",
+                    "outline": {
+                        "overall": "第1集《云门初启》 林深入门。\n第2集《莫心初鸣》 莫心觉醒。",
+                        "episodes": [{"ep_no": 1, "title": "", "summary": ""}],
+                    },
+                }
+            ),
+        )
+        eps, parsed = sup.outline_episodes()
+        assert parsed is True and [e.ep_no for e in eps] == [1, 2]
+        assert [p["ep_no"] for p in sup.batch_plan()] == [1, 2]
+        job = await sup.start_batch("chapters", [1, 2])
+        for _ in range(200):
+            job = sup.get_batch_job(job["job_id"])
+            if job["status"] != "running":
+                break
+            await asyncio.sleep(0.02)
+        assert job["status"] == "done" and job["done"] == 2, job
+        saved = load_bible(ctx.paths)
+        assert [(e.ep_no, e.title) for e in saved.outline.episodes] == [(1, "云门初启"), (2, "莫心初鸣")]
+        chapters = ctx.repo.list_chapters(settings.project_name)
+        assert len(chapters) == 2 and chapters[0]["title"] == "云门初启"
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
 async def test_batch_generate_chapters_and_resume(tmp_project, settings):
     import asyncio
 

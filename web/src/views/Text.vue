@@ -55,6 +55,7 @@ watch(localBusyText, (v) => {
 
 // ---- 按框架大纲批量生成 ----
 const batchPlan = ref<any[]>([]);
+const outlineAutoParsed = ref(false);
 const selectedEps = ref<number[]>([]);
 const batchJob = ref<any>(null);
 const batchStarting = ref(false);
@@ -267,6 +268,7 @@ async function loadBatchPlan() {
   try {
     const r = await api("/api/batch/plan");
     batchPlan.value = r.episodes || [];
+    outlineAutoParsed.value = !!r.outline_parsed_from_overall;
     const valid = new Set(batchPlan.value.map((p: any) => p.ep_no));
     selectedEps.value = selectedEps.value.filter((n) => valid.has(n));
     if (!selectedEps.value.length) {
@@ -548,9 +550,12 @@ onUnmounted(() => {
       <span class="muted">按「框架 → 分集大纲」逐集处理；已有正文/分镜的集自动跳过，再点一次只补缺的（断点续跑）</span>
     </div>
     <div v-if="!batchPlan.length" class="muted">
-      框架里还没有分集大纲：先到「框架」Tab 填写总大纲与分集大纲（集号、标题、概要），再回来这里批量生成。
+      框架里还没有分集大纲：先到「框架」Tab 填写分集大纲（或在「总大纲」里按「第1集《标题》概要…」逐集粘贴），再回来这里批量生成。
     </div>
     <template v-else>
+      <div v-if="outlineAutoParsed" class="muted" style="margin-bottom: 8px; color: var(--amber)">
+        分集大纲列表为空，已自动从「总大纲」识别出 {{ batchPlan.length }} 集（首次点批量生成时会自动写入分集大纲）。也可先到「框架」Tab 点「从总大纲拆成多集」检查后保存。
+      </div>
       <table>
         <thead>
           <tr>

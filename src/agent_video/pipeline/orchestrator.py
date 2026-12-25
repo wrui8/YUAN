@@ -188,11 +188,24 @@ class Supervisor:
         }
 
     # ---------------------------------------------------------------- batch jobs
-    def batch_plan(self) -> list[dict[str, Any]]:
-        """按框架分集大纲列出每集的建章/正文/分镜状态（供批量面板使用）。"""
-        from ..storage.bible import load_bible
+    def outline_episodes(self) -> tuple[list[Any], bool]:
+        """返回 (有效分集大纲列表, 是否由总大纲文本自动解析而来)。
+
+        分集大纲列表为空/全是空白占位时，自动尝试从「总大纲」里按
+        「第N集《标题》正文…」格式拆分出多集（兼容用户把整份大纲贴进总大纲的情况）。
+        """
+        from ..storage.bible import load_bible, parse_outline_episodes, usable_outline_episodes
 
         bible = load_bible(self.ctx.paths)
+        eps = usable_outline_episodes(bible)
+        if eps:
+            return eps, False
+        parsed = parse_outline_episodes(bible.outline.overall)
+        return parsed, bool(parsed)
+
+    def batch_plan(self) -> list[dict[str, Any]]:
+        """按框架分集大纲列出每集的建章/正文/分镜状态（供批量面板使用）。"""
+        episodes, _ = self.outline_episodes()
         chapters = self.repo.list_chapters(self.settings.project_name)
         by_no: dict[int, dict[str, Any]] = {}
         by_title: dict[str, dict[str, Any]] = {}
@@ -206,7 +219,7 @@ class Supervisor:
                 by_title.setdefault(title_key, c)
         tasks = {t["id"]: t for t in self.repo.list_tasks()}
         plan: list[dict[str, Any]] = []
-        for ep in sorted(bible.outline.episodes, key=lambda e: int(e.ep_no)):
+        for ep in sorted(episodes, key=lambda e: int(e.ep_no)):
             ep_no = int(ep.ep_no)
             ep_id = f"ep{ep_no:02d}"
             title_key = (ep.title or "").strip()
@@ -267,9 +280,21 @@ class Supervisor:
         kind = (kind or "").strip().lower()
         if kind not in ("chapters", "storyboard"):
             raise PermanentError(f"未知批量类型: {kind}")
+        eps, parsed_from_overall = self.outline_episodes()
+        if parsed_from_overall:
+            from ..storage.bible import load_bible, save_bible
+
+            bible = load_bible(self.ctx.paths)
+            bible.outline.episodes = eps
+            save_bible(self.ctx.paths, bible)
+            self.events.publish("bible.outline_parsed", {"episodes": len(eps)})
+            logger.info("已从总大纲自动解析 %d 集写入分集大纲", len(eps))
         plan = self.batch_plan()
         if not plan:
-            raise PermanentError("框架里还没有分集大纲：请先到「框架」Tab 填写分集大纲")
+            raise PermanentError(
+                "框架里还没有分集大纲：请先到「框架」Tab 填写分集大纲"
+                "（或在「总大纲」里按「第1集《标题》正文…」格式粘贴，系统会自动识别拆成多集）"
+            )
         if ep_nos:
             wanted = {int(n) for n in ep_nos}
             plan = [p for p in plan if p["ep_no"] in wanted]

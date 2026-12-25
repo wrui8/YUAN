@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { nextTick, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
+import { api } from "./api";
+import { setBatchProgress, setTaskProgress, store } from "./store";
 
 const route = useRoute();
 const sseStatus = ref<"connecting" | "connected" | "reconnecting">("connecting");
@@ -8,6 +10,95 @@ let es: EventSource | null = null;
 
 const dock = ref<HTMLElement | null>(null);
 const indicator = ref<HTMLElement | null>(null);
+
+const STAGE_LABEL: Record<string, string> = {
+  TEXT: "文本 / 分镜",
+  TTS: "配音 TTS",
+  IMAGE: "生图 IMAGE",
+  VIDEO: "动态 VIDEO",
+  COMPOSE: "合成 COMPOSE",
+};
+
+const dockItems = computed(() => {
+  const items: Array<{ key: string; title: string; sub: string; percent: number | null }> = [];
+  const b = store.progress.batch;
+  if (b && b.status === "running") {
+    items.push({
+      key: "batch",
+      title: b.kind === "chapters" ? "批量生成正文" : "批量生成分镜",
+      sub:
+        `${b.current_ep ? `第 ${b.current_ep} 集生成中` : "准备中"} · 完成 ${b.done} / 共 ${b.total}` +
+        (b.failed ? ` · 失败 ${b.failed}` : "") +
+        (b.skipped ? ` · 跳过 ${b.skipped}` : ""),
+      percent: b.total ? Math.round(((b.done + b.failed + b.skipped) / b.total) * 100) : null,
+    });
+  }
+  for (const t of Object.values(store.progress.tasks)) {
+    items.push({
+      key: t.task_id,
+      title: `${t.task_id} · ${STAGE_LABEL[t.stage] || t.stage}`,
+      sub:
+        t.stage === "TEXT"
+          ? "文本与分镜生成中…"
+          : `镜头 ${t.done + t.failed} / ${t.total} 完成${t.failed ? ` · 失败 ${t.failed}` : ""}`,
+      percent: t.percent,
+    });
+  }
+  return items;
+});
+
+let progressTimer: number | null = null;
+
+/** 全局进度轮询：批量任务 + 正在运行的集阶段（文/声/图/视频/合成），任意页面都能看到进度。 */
+async function pollProgress() {
+  try {
+    const [active, episodes] = await Promise.all([
+      api("/api/batch/active").catch(() => ({ job: null })),
+      api("/api/episodes").catch(() => []),
+    ]);
+    const job = active?.job || null;
+    setBatchProgress(job && job.status === "running" ? job : null);
+    const activeTasks = (Array.isArray(episodes) ? episodes : []).filter((t: any) => {
+      const s = String(t.status || "");
+      return s.endsWith("_GENERATING") || s === "COMPOSITING";
+    });
+    const seen = new Set<string>();
+    for (const t of activeTasks) {
+      seen.add(t.id);
+      const status = String(t.status || "");
+      let stage = "TEXT";
+      if (status.startsWith("TTS")) stage = "TTS";
+      else if (status.startsWith("IMAGE")) stage = "IMAGE";
+      else if (status.startsWith("VIDEO")) stage = "VIDEO";
+      else if (status === "COMPOSITING") stage = "COMPOSE";
+      let total = 0;
+      let done = 0;
+      let failed = 0;
+      let percent: number | null = null;
+      if (stage !== "TEXT") {
+        try {
+          const detail = await api(`/api/episodes/${t.id}`);
+          const scenes = detail.scenes || [];
+          total = scenes.length;
+          for (const row of scenes) {
+            const st = row.stages?.[stage]?.status || "PENDING";
+            if (st === "DONE") done++;
+            else if (st.includes("FAILED")) failed++;
+          }
+          percent = total ? Math.round(((done + failed) / total) * 100) : null;
+        } catch {
+          /* 忽略单次查询失败，下轮再试 */
+        }
+      }
+      setTaskProgress(t.id, { task_id: t.id, status, stage, total, done, failed, percent });
+    }
+    for (const key of Object.keys(store.progress.tasks)) {
+      if (!seen.has(key)) setTaskProgress(key, null);
+    }
+  } catch {
+    /* 静默：进度轮询失败不影响页面 */
+  }
+}
 
 const mainTabs = [
   { path: "/bible", label: "框架", svg: "<svg viewBox='0 0 24 24'><path d='M12 3l9 5-9 5-9-5z'/><path d='M3 13l9 5 9-5'/></svg>" },
@@ -50,11 +141,17 @@ onMounted(async () => {
   window.addEventListener("resize", moveIndicator);
   await nextTick();
   moveIndicator();
+  pollProgress();
+  progressTimer = window.setInterval(pollProgress, 2000);
 });
 
 onUnmounted(() => {
   es?.close();
   window.removeEventListener("resize", moveIndicator);
+  if (progressTimer) {
+    window.clearInterval(progressTimer);
+    progressTimer = null;
+  }
 });
 </script>
 
@@ -112,4 +209,18 @@ onUnmounted(() => {
       <a href="/docs" target="_blank">API Docs</a>
     </div>
   </main>
+
+  <div v-if="dockItems.length" class="progress-dock" aria-live="polite">
+    <div v-for="it in dockItems" :key="it.key" class="progress-card">
+      <div class="progress-card-head">
+        <strong>{{ it.title }}</strong>
+        <span class="tag orange">进行中</span>
+      </div>
+      <div class="muted progress-sub">{{ it.sub }}</div>
+      <div class="progress" :class="{ indeterminate: it.percent == null }">
+        <i v-if="it.percent != null" :style="{ width: it.percent + '%' }"></i>
+        <i v-else></i>
+      </div>
+    </div>
+  </div>
 </template>

@@ -14,7 +14,11 @@ async function load() {
     detail.value = null;
     return;
   }
-  detail.value = await api(`/api/episodes/${store.currentEpisodeId}`);
+  try {
+    detail.value = await api(`/api/episodes/${store.currentEpisodeId}`);
+  } catch (e: any) {
+    toast(e, "err");
+  }
 }
 watch(() => [store.currentEpisodeId, store.refreshToken], load);
 onMounted(load);
@@ -26,7 +30,7 @@ async function runAll() {
     const r = await post(`/api/episodes/${store.currentEpisodeId}/run`, { stages: ["IMAGE"] });
     toast(`图阶段结束：${r.status}`);
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     busy.value = false;
     await load();
@@ -46,7 +50,7 @@ async function rerun(id: string) {
       toast("已重跑该镜头生图");
     }
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     busy.value = false;
     await load();
@@ -64,7 +68,7 @@ async function rerun(id: string) {
     <div class="panel">
       <div class="row">
         <span class="tag" :class="stageTagType(detail.task.status)">{{ detail.task.status }}</span>
-        <button class="btn primary small" :disabled="busy" @click="runAll">生成整集图片（IMAGE）</button>
+        <button class="btn primary small" :disabled="busy" @click="runAll">{{ busy ? "处理中…" : "生成整集图片（IMAGE）" }}</button>
         <span class="muted">换引擎：</span>
         <span class="pick">
           <select class="pick-select" v-model="engine">

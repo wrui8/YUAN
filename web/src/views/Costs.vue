@@ -16,19 +16,27 @@ const form = reactive({
 });
 
 async function load() {
-  const data = await api(`/api/costs?group_by=${groupBy.value}`);
-  rows.value = data.rows || [];
-  total.value = data.total || 0;
+  try {
+    const data = await api(`/api/costs?group_by=${groupBy.value}`);
+    rows.value = data.rows || [];
+    total.value = data.total || 0;
+  } catch (e: any) {
+    toast(e, "err");
+  }
 }
 
 async function loadBudget() {
-  const b = await api("/api/budget");
-  budget.value = b;
-  form.budget_per_episode = b.budget_per_episode;
-  form.budget_per_project = b.budget_per_project;
-  form.budget_warn_ratio = b.budget_warn_ratio;
-  form.budget_reserve_ratio = b.budget_reserve_ratio;
-  form.budget_pause_on_exceed = b.budget_pause_on_exceed;
+  try {
+    const b = await api("/api/budget");
+    budget.value = b;
+    form.budget_per_episode = b.budget_per_episode;
+    form.budget_per_project = b.budget_per_project;
+    form.budget_warn_ratio = b.budget_warn_ratio;
+    form.budget_reserve_ratio = b.budget_reserve_ratio;
+    form.budget_pause_on_exceed = b.budget_pause_on_exceed;
+  } catch (e: any) {
+    toast(e, "err");
+  }
 }
 
 async function saveBudget() {
@@ -37,7 +45,7 @@ async function saveBudget() {
     budget.value = await put("/api/budget", { ...form });
     toast("防超支参数已保存（立即生效）");
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     saving.value = false;
   }
@@ -67,7 +75,7 @@ onMounted(() => {
       <span class="switch" :class="{ on: form.budget_pause_on_exceed }" @click="form.budget_pause_on_exceed = !form.budget_pause_on_exceed">
         <i></i>超限自动暂停（关=仅告警）
       </span>
-      <button class="btn primary small" :disabled="saving" @click="saveBudget">保存</button>
+      <button class="btn primary small" :disabled="saving" @click="saveBudget">{{ saving ? "保存中…" : "保存" }}</button>
     </div>
     <div v-if="budget" class="muted" style="margin-top: 10px">
       项目 {{ budget.project_name }} 已花 {{ Number(budget.project_spent).toFixed(3) }} /

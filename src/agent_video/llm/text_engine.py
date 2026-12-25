@@ -17,6 +17,7 @@ from .prompts import (
     CHAPTER_CRITIC_SYSTEM_PROMPT,
     CRITIC_SYSTEM_PROMPT,
     MEMORY_EXTRACT_SYSTEM_PROMPT,
+    POLISH_SYSTEM_PROMPT,
     STORYBOARD_SYSTEM_PROMPT,
     WRITER_SYSTEM_PROMPT,
 )
@@ -755,3 +756,43 @@ async def extract_chapter_memory(
         "facts": facts,
         "resolved_foreshadow": resolved,
     }
+
+
+async def polish_text(
+    client: LLMClient,
+    *,
+    task_id: str,
+    instruction: str,
+    text: str,
+    context: str = "",
+    summary: str = "",
+) -> dict[str, str]:
+    """按用户指令对整章或选中片段做微调润色（不落库，由调用方预览后应用）。
+
+    返回 {"text": 润色后的文本, "notes": 修改说明}。
+    """
+    system = POLISH_SYSTEM_PROMPT + (f"\n\n角色卡与设定：\n{context}" if context else "")
+    user = (
+        f"【修改要求】\n{instruction.strip()}\n\n"
+        + (f"【本集概要】\n{summary.strip()}\n\n" if summary.strip() else "")
+        + f"【待润色文本】\n{text}"
+    )
+    resp = await _chat_json(
+        client,
+        [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ],
+        task_id=task_id,
+        json_mode=True,
+        temperature=0.5,
+        max_tokens=8192,
+        prefer_thinking=True,
+    )
+    try:
+        data = json.loads(resp.content or "")
+    except json.JSONDecodeError as exc:
+        raise ContentValidationError(f"润色 JSON 解析失败: {exc}") from exc
+    if not isinstance(data, dict) or not str(data.get("text") or "").strip():
+        raise ContentValidationError("润色结果为空")
+    return {"text": str(data["text"]).strip(), "notes": str(data.get("notes") or "").strip()}

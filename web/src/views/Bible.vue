@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, reactive, ref } from "vue";
-import { api, post, put, toast } from "../api";
+import { api, post, promptDialog, put, toast } from "../api";
 
 const saving = ref(false);
 const drafting = ref(false);
@@ -120,7 +120,11 @@ async function readClipboard(): Promise<string | null> {
   try {
     return await navigator.clipboard.readText();
   } catch {
-    return window.prompt("浏览器不允许直接读取剪贴板：请把角色卡文本粘贴到这里（JSON 或每行「字段：内容」）");
+    return await promptDialog(
+      "浏览器不允许直接读取剪贴板",
+      "请把角色卡文本粘贴到下面文本框（支持 JSON，或每行「字段：内容」；Ctrl+Enter 提交）",
+      "例：\n角色名：良一深\n定位：主角\n外貌：白净阴冷，五官分明\n常服：筑李服\n音色：青年男声",
+    );
   }
 }
 
@@ -217,7 +221,7 @@ function applyBible(data: any) {
 
 async function load() {
   try { applyBible(await api("/api/bible")); }
-  catch (e: any) { toast(String(e), "err"); }
+  catch (e: any) { toast(e, "err"); }
 }
 
 async function save() {
@@ -231,7 +235,7 @@ async function save() {
     };
     applyBible(await put("/api/bible", payload));
     toast("框架已保存（角色已同步为角色卡）");
-  } catch (e: any) { toast(String(e), "err"); }
+  } catch (e: any) { toast(e, "err"); }
   finally { saving.value = false; }
 }
 
@@ -241,7 +245,7 @@ async function draft() {
   try {
     applyBible(await post("/api/bible/draft", { premise: premise.value.trim() }));
     toast("已生成框架草案，请检查修改后保存");
-  } catch (e: any) { toast(String(e), "err"); }
+  } catch (e: any) { toast(e, "err"); }
   finally { drafting.value = false; }
 }
 

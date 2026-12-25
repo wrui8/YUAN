@@ -1,19 +1,27 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api, stageTagType } from "../api";
+import { api, stageTagType, toast } from "../api";
 
 const runs = ref<any[]>([]);
 const selected = ref<any>(null);
 const steps = ref<any[]>([]);
 
 async function load() {
-  runs.value = await api("/api/runs");
+  try {
+    runs.value = await api("/api/runs");
+  } catch (e: any) {
+    toast(e, "err");
+  }
 }
 
 async function open(run: any) {
   selected.value = run;
-  const data = await api(`/api/runs/${run.id}`);
-  steps.value = data.steps || [];
+  try {
+    const data = await api(`/api/runs/${run.id}`);
+    steps.value = data.steps || [];
+  } catch (e: any) {
+    toast(e, "err");
+  }
 }
 
 onMounted(load);

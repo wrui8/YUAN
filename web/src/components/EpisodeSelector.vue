@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { api } from "../api";
+import { api, toast } from "../api";
 import { setEpisode, store } from "../store";
 
 const episodes = ref<any[]>([]);
@@ -10,8 +10,8 @@ async function load() {
     episodes.value = await api("/api/episodes");
     const ids = episodes.value.map((e: any) => e.id);
     if (episodes.value.length && !ids.includes(store.currentEpisodeId)) setEpisode(ids[0]);
-  } catch (e) {
-    console.error(e);
+  } catch (e: any) {
+    toast(e, "err");
   }
 }
 

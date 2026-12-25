@@ -29,7 +29,7 @@ async function load() {
     countUp("total_cost", Number(data.value.total_cost), 3);
     countUp("api_calls", data.value.api_calls);
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   }
 }
 

@@ -13,7 +13,11 @@ async function load() {
     detail.value = null;
     return;
   }
-  detail.value = await api(`/api/episodes/${store.currentEpisodeId}`);
+  try {
+    detail.value = await api(`/api/episodes/${store.currentEpisodeId}`);
+  } catch (e: any) {
+    toast(e, "err");
+  }
 }
 watch(() => [store.currentEpisodeId, store.refreshToken], load);
 onMounted(load);
@@ -25,7 +29,7 @@ async function runTts() {
     const r = await post(`/api/episodes/${store.currentEpisodeId}/run`, { stages: ["TTS"] });
     toast(`声阶段结束：${r.status}`);
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     busy.value = false;
     await load();
@@ -39,7 +43,7 @@ async function rerunScene(id: string) {
     await post(`/api/episodes/${store.currentEpisodeId}/run`, { stages: ["TTS"] });
     toast("已重跑该镜头配音");
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     busy.value = false;
     await load();
@@ -63,7 +67,7 @@ function dlgText(scene: any): string {
     <div class="panel">
       <div class="row">
         <span class="tag" :class="stageTagType(detail.task.status)">{{ detail.task.status }}</span>
-        <button class="btn primary small" :disabled="busy" @click="runTts">合成整集配音（TTS）</button>
+        <button class="btn primary small" :disabled="busy" @click="runTts">{{ busy ? "处理中…" : "合成整集配音（TTS）" }}</button>
         <span class="muted">先出配音 → 得到每条台词实际时长 → 供 图 / 大结果 使用</span>
       </div>
     </div>

@@ -6,6 +6,7 @@ import EpisodeSelector from "../components/EpisodeSelector.vue";
 
 const detail = ref<any>(null);
 const busy = ref(false);
+const running = ref("");
 const scenes = computed(() => detail.value?.scenes || []);
 const isDone = computed(() => detail.value?.task?.status === "DONE");
 const ep = computed(() => store.currentEpisodeId);
@@ -15,7 +16,11 @@ async function load() {
     detail.value = null;
     return;
   }
-  detail.value = await api(`/api/episodes/${store.currentEpisodeId}`);
+  try {
+    detail.value = await api(`/api/episodes/${store.currentEpisodeId}`);
+  } catch (e: any) {
+    toast(e, "err");
+  }
 }
 watch(() => [store.currentEpisodeId, store.refreshToken], load);
 onMounted(load);
@@ -23,13 +28,15 @@ onMounted(load);
 async function run(stages: string[]) {
   if (!store.currentEpisodeId) return;
   busy.value = true;
+  running.value = stages.join("+");
   try {
     const r = await post(`/api/episodes/${store.currentEpisodeId}/run`, { stages });
     toast(`结束：${r.status}`);
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     busy.value = false;
+    running.value = "";
     await load();
   }
 }
@@ -41,7 +48,7 @@ async function rerunScene(id: string) {
     await post(`/api/episodes/${store.currentEpisodeId}/run`, { stages: ["VIDEO", "COMPOSE"] });
     toast("已重跑该镜头动态片段并重新合成");
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     busy.value = false;
     await load();
@@ -59,9 +66,9 @@ async function rerunScene(id: string) {
     <div class="panel">
       <div class="row">
         <span class="tag" :class="stageTagType(detail.task.status)">{{ detail.task.status }}</span>
-        <button class="btn small" :disabled="busy" @click="run(['VIDEO'])">生成动态片段（VIDEO）</button>
-        <button class="btn small" :disabled="busy" @click="run(['COMPOSE'])">整集合成（COMPOSE）</button>
-        <button class="btn primary small" :disabled="busy" @click="run(['VIDEO', 'COMPOSE'])">生成并合成</button>
+        <button class="btn small" :disabled="busy" @click="run(['VIDEO'])">{{ running === "VIDEO" ? "生成中…" : "生成动态片段（VIDEO）" }}</button>
+        <button class="btn small" :disabled="busy" @click="run(['COMPOSE'])">{{ running === "COMPOSE" ? "合成中…" : "整集合成（COMPOSE）" }}</button>
+        <button class="btn primary small" :disabled="busy" @click="run(['VIDEO', 'COMPOSE'])">{{ running === "VIDEO+COMPOSE" ? "处理中…" : "生成并合成" }}</button>
         <span class="muted">依赖：声 / 图 需先完成；视频不可用时自动降级 KenBurns</span>
       </div>
     </div>

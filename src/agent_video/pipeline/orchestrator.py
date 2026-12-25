@@ -1,16 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
 from typing import Any
+from uuid import uuid4
 
 from ..agents.memory import ContextBuilder
 from ..config import Settings
 from ..db.repo import Repo
 from ..errors import BudgetExceeded, ContentValidationError, PermanentError
 from ..events.bus import EventBus
-from ..llm.text_engine import extract_chapter_memory, generate_chapter
+from ..llm.text_engine import extract_chapter_memory, generate_chapter, polish_text
 from ..models.enums import STAGE_DONE_STATUS
 from ..models.scene import Scene, normalize_scenes
 from ..providers.base import ENGINE_LABELS
@@ -34,6 +36,8 @@ class Supervisor:
 
     def __init__(self, ctx: AppContext):
         self.ctx = ctx
+        self._batch_jobs: dict[str, dict[str, Any]] = {}
+        self._batch_task: asyncio.Task | None = None
 
     @property
     def repo(self) -> Repo:
@@ -124,6 +128,295 @@ class Supervisor:
                 self.repo.resolve_foreshadow(self.settings.project_name, kw)
             except Exception:
                 continue
+
+    # --------------------------------------------------------- 章节生成 / 润色 / 批量
+    async def generate_chapter_text(self, chapter_id: str) -> dict[str, Any]:
+        """为已建章（可为空正文）生成正文：带设定锁/前情 + Critic 审校 + 记忆抽取。"""
+        repo = self.repo
+        row = repo.get_chapter(chapter_id)
+        if row is None:
+            raise PermanentError(f"章节不存在: {chapter_id}")
+        summary = row.get("summary") or row.get("title") or chapter_id
+        context = ContextBuilder(repo, self.settings, self.ctx.paths).project_context(
+            lore_query=summary, chapter_id=chapter_id
+        )
+        text = await generate_chapter(
+            self.ctx.llm, task_id=chapter_id, episode_id=chapter_id, summary=summary, context=context
+        )
+        updated = repo.update_chapter(chapter_id, text=text, status="DRAFT")
+        await self._extract_memory(chapter_id, text, context)
+        self.events.publish("chapter.updated", {"chapter_id": chapter_id})
+        return updated or row
+
+    async def polish_chapter(
+        self, chapter_id: str, instruction: str, selection: str | None = None
+    ) -> dict[str, Any]:
+        """AI 微调润色：只返回预览结果（不落库），由前端确认后 PUT 应用到章节。"""
+        repo = self.repo
+        row = repo.get_chapter(chapter_id)
+        if row is None:
+            raise PermanentError(f"章节不存在: {chapter_id}")
+        ins = (instruction or "").strip()
+        if not ins:
+            raise PermanentError("请填写修改要求（例如：更贴合角色口癖 / 精简到 1800 字）")
+        full_text = row.get("text") or ""
+        if not full_text.strip():
+            raise PermanentError("本章还没有正文，无法润色")
+        sel = selection or ""
+        scope = "selection" if sel.strip() else "chapter"
+        source = sel if scope == "selection" else full_text
+        if scope == "selection" and source not in full_text:
+            raise PermanentError("选中的文字与当前正文不一致，请重新选择后再试")
+        context = ContextBuilder(repo, self.settings, self.ctx.paths).project_context(
+            lore_query=row.get("summary") or "", chapter_id=chapter_id
+        )
+        result = await polish_text(
+            self.ctx.llm,
+            task_id=chapter_id,
+            instruction=ins,
+            text=source,
+            context=context,
+            summary=row.get("summary") or "",
+        )
+        return {
+            "chapter_id": chapter_id,
+            "scope": scope,
+            "instruction": ins,
+            "original": source,
+            "text": result["text"],
+            "notes": result.get("notes", ""),
+        }
+
+    # ---------------------------------------------------------------- batch jobs
+    def batch_plan(self) -> list[dict[str, Any]]:
+        """按框架分集大纲列出每集的建章/正文/分镜状态（供批量面板使用）。"""
+        from ..storage.bible import load_bible
+
+        bible = load_bible(self.ctx.paths)
+        chapters = self.repo.list_chapters(self.settings.project_name)
+        by_no: dict[int, dict[str, Any]] = {}
+        by_title: dict[str, dict[str, Any]] = {}
+        for c in chapters:
+            try:
+                by_no[int(c.get("chapter_no") or 0)] = c
+            except Exception:
+                pass
+            title_key = str(c.get("title") or "").strip()
+            if title_key:
+                by_title.setdefault(title_key, c)
+        tasks = {t["id"]: t for t in self.repo.list_tasks()}
+        plan: list[dict[str, Any]] = []
+        for ep in sorted(bible.outline.episodes, key=lambda e: int(e.ep_no)):
+            ep_no = int(ep.ep_no)
+            ep_id = f"ep{ep_no:02d}"
+            title_key = (ep.title or "").strip()
+            ch = by_no.get(ep_no) or (by_title.get(title_key) if title_key else None)
+            text = str(ch.get("text") or "").strip() if ch else ""
+            task = tasks.get(ep_id)
+            plan.append(
+                {
+                    "ep_no": ep_no,
+                    "episode_id": ep_id,
+                    "title": title_key,
+                    "summary": ep.summary or "",
+                    "chapter_id": ch["id"] if ch else None,
+                    "chapter_title": (ch.get("title") or "") if ch else "",
+                    "has_text": bool(text),
+                    "text_length": len(text),
+                    "episode_status": (task.get("status") or "") if task else "",
+                    "has_scenes": bool(task and self.repo.list_scenes(ep_id)),
+                }
+            )
+        return plan
+
+    def get_batch_job(self, job_id: str) -> dict[str, Any] | None:
+        job = self._batch_jobs.get(job_id)
+        return json.loads(json.dumps(job, ensure_ascii=False)) if job else None
+
+    def latest_batch_job(
+        self, kind: str | None = None, running_only: bool = False
+    ) -> dict[str, Any] | None:
+        jobs = list(self._batch_jobs.values())
+        if kind:
+            jobs = [j for j in jobs if j.get("kind") == kind]
+        if running_only:
+            jobs = [j for j in jobs if j.get("status") == "running"]
+        if not jobs:
+            return None
+        return json.loads(json.dumps(jobs[-1], ensure_ascii=False))
+
+    def _publish_batch(self, job: dict[str, Any], event: str = "batch.progress") -> None:
+        self.events.publish(
+            event,
+            {
+                "job_id": job["job_id"],
+                "kind": job["kind"],
+                "status": job["status"],
+                "total": job["total"],
+                "done": job["done"],
+                "failed": job["failed"],
+                "skipped": job["skipped"],
+                "current_ep": job.get("current_ep"),
+            },
+        )
+
+    async def start_batch(self, kind: str, ep_nos: list[int] | None = None) -> dict[str, Any]:
+        """启动后台批量任务：chapters=按大纲逐集生成正文；storyboard=按大纲逐集生成分镜。"""
+        if any(j.get("status") == "running" for j in self._batch_jobs.values()):
+            raise PermanentError("已有批量任务在运行中，请等待完成或先点击停止")
+        kind = (kind or "").strip().lower()
+        if kind not in ("chapters", "storyboard"):
+            raise PermanentError(f"未知批量类型: {kind}")
+        plan = self.batch_plan()
+        if not plan:
+            raise PermanentError("框架里还没有分集大纲：请先到「框架」Tab 填写分集大纲")
+        if ep_nos:
+            wanted = {int(n) for n in ep_nos}
+            plan = [p for p in plan if p["ep_no"] in wanted]
+            if not plan:
+                raise PermanentError("所选分集不在框架分集大纲中")
+        items: list[dict[str, Any]] = []
+        for p in plan:
+            if kind == "chapters":
+                status = "skipped" if p["has_text"] else "pending"
+            else:
+                status = "skipped" if p["has_scenes"] else "pending"
+            items.append(
+                {
+                    "ep_no": p["ep_no"],
+                    "episode_id": p["episode_id"],
+                    "title": p["title"],
+                    "status": status,
+                    "chapter_id": p["chapter_id"],
+                    "error": "",
+                }
+            )
+        job_id = f"batch_{kind}_{uuid4().hex[:8]}"
+        job: dict[str, Any] = {
+            "job_id": job_id,
+            "kind": kind,
+            "status": "running",
+            "total": len(items),
+            "done": 0,
+            "failed": 0,
+            "skipped": sum(1 for i in items if i["status"] == "skipped"),
+            "current_ep": None,
+            "stop_requested": False,
+            "items": items,
+            "message": "",
+            "started_at": now_iso(),
+            "finished_at": None,
+        }
+        self._batch_jobs[job_id] = job
+        if len(self._batch_jobs) > 30:
+            for old_id in list(self._batch_jobs.keys())[:-30]:
+                if self._batch_jobs[old_id].get("status") != "running":
+                    self._batch_jobs.pop(old_id, None)
+        if not any(i["status"] == "pending" for i in items):
+            job["status"] = "done"
+            job["finished_at"] = now_iso()
+            job["message"] = "所选分集均已处理过，无需重复生成"
+            self._publish_batch(job, "batch.done")
+            return self.get_batch_job(job_id) or job
+        if kind == "chapters":
+            self._batch_task = asyncio.create_task(self._run_batch_chapters(job, plan))
+        else:
+            self._batch_task = asyncio.create_task(self._run_batch_storyboard(job, plan))
+        self._publish_batch(job, "batch.started")
+        return self.get_batch_job(job_id) or job
+
+    def stop_batch(self, job_id: str) -> dict[str, Any]:
+        job = self._batch_jobs.get(job_id)
+        if job is None:
+            raise PermanentError("批量任务不存在或已过期")
+        if job.get("status") == "running":
+            job["stop_requested"] = True
+            job["message"] = "已请求停止：当前集完成后停止，其余保持待处理"
+        return self.get_batch_job(job_id) or job
+
+    def _finish_batch(self, job: dict[str, Any]) -> None:
+        if job.get("stop_requested"):
+            job["status"] = "stopped"
+        elif job["failed"] and job["done"] == 0:
+            job["status"] = "failed"
+        else:
+            job["status"] = "done"
+        job["current_ep"] = None
+        job["finished_at"] = now_iso()
+        if not job.get("message"):
+            job["message"] = f"完成 {job['done']} 集，失败 {job['failed']} 集，跳过 {job['skipped']} 集"
+        self._publish_batch(job, "batch.done")
+
+    async def _run_batch_chapters(self, job: dict[str, Any], plan: list[dict[str, Any]]) -> None:
+        try:
+            for item, p in zip(job["items"], plan):
+                if item["status"] != "pending":
+                    continue
+                if job["stop_requested"]:
+                    break
+                job["current_ep"] = item["ep_no"]
+                item["status"] = "running"
+                self._publish_batch(job)
+                try:
+                    chapter_id = item.get("chapter_id")
+                    if not chapter_id:
+                        ch_id = self.repo.next_chapter_id()
+                        title = p["title"] or f"第{item['ep_no']}集"
+                        ch = self.repo.create_chapter(
+                            ch_id,
+                            self.settings.project_name,
+                            chapter_no=int(item["ep_no"]),
+                            title=title,
+                            summary=p["summary"] or "",
+                            text="",
+                            status="DRAFT",
+                        )
+                        self.events.publish(
+                            "chapter.created", {"chapter_id": ch_id, "chapter_no": ch["chapter_no"]}
+                        )
+                        chapter_id = ch_id
+                        item["chapter_id"] = ch_id
+                    await self.generate_chapter_text(chapter_id)
+                    item["status"] = "done"
+                    job["done"] += 1
+                except Exception as exc:
+                    logger.warning("批量生成第 %s 集正文失败: %s", item["ep_no"], exc)
+                    item["status"] = "failed"
+                    item["error"] = str(exc)[:300]
+                    job["failed"] += 1
+                self._publish_batch(job)
+        finally:
+            self._finish_batch(job)
+
+    async def _run_batch_storyboard(self, job: dict[str, Any], plan: list[dict[str, Any]]) -> None:
+        try:
+            for item, p in zip(job["items"], plan):
+                if item["status"] != "pending":
+                    continue
+                if job["stop_requested"]:
+                    break
+                job["current_ep"] = item["ep_no"]
+                item["status"] = "running"
+                self._publish_batch(job)
+                try:
+                    chapter_id = item.get("chapter_id") or p.get("chapter_id")
+                    if not chapter_id:
+                        raise PermanentError("未找到对应章节（请先批量生成正文）")
+                    await self.storyboard_chapter(
+                        chapter_id,
+                        p["episode_id"],
+                        summary=p.get("summary") or "",
+                    )
+                    item["status"] = "done"
+                    job["done"] += 1
+                except Exception as exc:
+                    logger.warning("批量生成第 %s 集分镜失败: %s", item["ep_no"], exc)
+                    item["status"] = "failed"
+                    item["error"] = str(exc)[:300]
+                    job["failed"] += 1
+                self._publish_batch(job)
+        finally:
+            self._finish_batch(job)
 
     # -------------------------------------------------------------- recovery
     def recover(self) -> int:

@@ -86,6 +86,16 @@ class StoryboardBody(BaseModel):
     budget_limit: float | None = None
 
 
+class PolishBody(BaseModel):
+    instruction: str = Field(min_length=1)
+    selection: str | None = None
+
+
+class BatchBody(BaseModel):
+    kind: str = "chapters"  # chapters=批量生成正文 / storyboard=批量生成分镜
+    ep_nos: list[int] | None = None
+
+
 def _sse_progress(event: dict[str, Any]) -> str:
     if "payload_json" in event:  # 来自 DB 补发
         etype = event.get("event_type", "message")
@@ -411,6 +421,52 @@ def create_app(ctx: AppContext) -> FastAPI:
             )
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/chapters/{chapter_id}/polish")
+    async def polish_chapter(chapter_id: str, body: PolishBody) -> dict[str, Any]:
+        """AI 微调润色：返回预览结果（不落库），前端确认后 PUT /api/chapters/{id} 应用。"""
+        try:
+            return await supervisor.polish_chapter(chapter_id, body.instruction, selection=body.selection)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    # ------------------------------------------------------- 批量生成（大纲驱动）
+    @app.get("/api/batch/plan")
+    async def batch_plan() -> dict[str, Any]:
+        return {
+            "episodes": supervisor.batch_plan(),
+            "running_job": supervisor.latest_batch_job(running_only=True),
+        }
+
+    @app.get("/api/batch/latest")
+    async def batch_latest(kind: str | None = None) -> dict[str, Any] | None:
+        return supervisor.latest_batch_job(kind=kind)
+
+    @app.get("/api/batch/active")
+    async def batch_active() -> dict[str, Any]:
+        """全局进度条用：当前正在跑的批量任务（无则 job=null）。"""
+        return {"job": supervisor.latest_batch_job(running_only=True)}
+
+    @app.post("/api/batch")
+    async def start_batch(body: BatchBody) -> dict[str, Any]:
+        try:
+            return await supervisor.start_batch(body.kind, body.ep_nos)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.post("/api/batch/{job_id}/stop")
+    async def stop_batch(job_id: str) -> dict[str, Any]:
+        try:
+            return supervisor.stop_batch(job_id)
+        except Exception as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    @app.get("/api/batch/{job_id}")
+    async def get_batch(job_id: str) -> dict[str, Any]:
+        job = supervisor.get_batch_job(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="批量任务不存在或已过期")
+        return job
 
     @app.put("/api/scenes/{scene_id}")
     async def edit_scene(scene_id: str, body: SceneEditBody) -> dict[str, Any]:

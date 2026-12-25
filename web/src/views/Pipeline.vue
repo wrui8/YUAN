@@ -26,7 +26,7 @@ async function load() {
   try {
     detail.value = await api(`/api/episodes/${store.currentEpisodeId}`);
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   }
 }
 watch(() => [store.currentEpisodeId, store.refreshToken], load);
@@ -35,10 +35,10 @@ onMounted(load);
 async function approve() {
   try {
     await post(`/api/episodes/${store.currentEpisodeId}/approve`);
-    toast("已审核通过（G2 门）");
+    toast("审核已通过，可以一键运行全流程了");
     await load();
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   }
 }
 
@@ -48,7 +48,7 @@ async function runAll() {
     const r = await post(`/api/episodes/${store.currentEpisodeId}/run`);
     toast(`一条龙运行结束：${r.status}`);
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   } finally {
     busy.value = false;
     await load();
@@ -58,9 +58,10 @@ async function runAll() {
 async function decide(approval: any, decision: string) {
   try {
     await post(`/api/approvals/${approval.id}/decide`, { decision, note: "" });
+    toast(decision === "APPROVED" ? "已同意该审批" : "已拒绝该审批");
     await load();
   } catch (e: any) {
-    toast(String(e), "err");
+    toast(e, "err");
   }
 }
 
@@ -95,7 +96,7 @@ function dlgText(scene: any): string {
         </span>
         <button class="btn small" @click="load">刷新</button>
         <button class="btn success small" :disabled="!!detail.task.approved_at" @click="approve">审核通过</button>
-        <button class="btn primary small" :disabled="busy" @click="runAll">一键运行全流程</button>
+        <button class="btn primary small" :disabled="busy" @click="runAll">{{ busy ? "运行中…" : "一键运行全流程" }}</button>
       </div>
 
       <div class="muted" style="margin-top: 10px">

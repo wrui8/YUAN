@@ -223,6 +223,157 @@ async def test_storyboard_chapter_accepts_after_critic_reject(tmp_project, setti
 
 
 @pytest.mark.asyncio
+async def test_polish_chapter_preview_then_apply(tmp_project, settings):
+    llm = ScriptedLLM(
+        [
+            {"text": "润色后的正文第一句。", "notes": "强化了钩子"},
+            {"text": "润色后的选中片段。", "notes": "调整了口癖"},
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    sup = Supervisor(ctx)
+    try:
+        await sup.create_chapter("ch01", title="第一章", summary="雨夜", text="原文第一句。原文第二句。", generate=False)
+        # 整章润色：只返回预览，不落库
+        r = await sup.polish_chapter("ch01", "强化结尾钩子")
+        assert r["scope"] == "chapter"
+        assert r["text"] == "润色后的正文第一句。"
+        assert r["notes"] == "强化了钩子"
+        assert ctx.repo.get_chapter("ch01")["text"] == "原文第一句。原文第二句。"
+        # 选中片段润色
+        r2 = await sup.polish_chapter("ch01", "改口癖", selection="原文第二句。")
+        assert r2["scope"] == "selection"
+        assert r2["original"] == "原文第二句。"
+        assert r2["text"] == "润色后的选中片段。"
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
+async def test_polish_chapter_validation(tmp_project, settings):
+    ctx = build_context(tmp_project, settings=settings, llm=ScriptedLLM([]))
+    sup = Supervisor(ctx)
+    try:
+        await sup.create_chapter("ch01", title="第一章", summary="雨夜", text="正文", generate=False)
+        with pytest.raises(PermanentError):
+            await sup.polish_chapter("ch01", "   ")
+        with pytest.raises(PermanentError):
+            await sup.polish_chapter("ch01", "改一下", selection="不存在的句子")
+        with pytest.raises(PermanentError):
+            await sup.polish_chapter("nope", "改一下")
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
+async def test_batch_generate_chapters_and_resume(tmp_project, settings):
+    import asyncio
+
+    from agent_video.storage.bible import ProjectBible, save_bible
+
+    llm = ScriptedLLM(
+        [
+            "第一章生成的正文。",
+            {"verdict": "pass", "issues": []},
+            {"summary": "", "facts": [], "resolved_foreshadow": []},
+            "第二章生成的正文。",
+            {"verdict": "pass", "issues": []},
+            {"summary": "", "facts": [], "resolved_foreshadow": []},
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    sup = Supervisor(ctx)
+    try:
+        save_bible(
+            ctx.paths,
+            ProjectBible.model_validate(
+                {
+                    "title": "测试",
+                    "outline": {
+                        "episodes": [
+                            {"ep_no": 1, "title": "第一集", "summary": "第一集概要"},
+                            {"ep_no": 2, "title": "第二集", "summary": "第二集概要"},
+                        ]
+                    },
+                }
+            ),
+        )
+        plan = sup.batch_plan()
+        assert [p["ep_no"] for p in plan] == [1, 2]
+        assert all(not p["has_text"] for p in plan)
+        job = await sup.start_batch("chapters", [1, 2])
+        assert job["status"] == "running"
+        for _ in range(200):
+            job = sup.get_batch_job(job["job_id"])
+            if job["status"] != "running":
+                break
+            await asyncio.sleep(0.02)
+        assert job["status"] == "done", job
+        assert job["done"] == 2 and job["failed"] == 0
+        chapters = ctx.repo.list_chapters(settings.project_name)
+        assert [c["chapter_no"] for c in chapters] == [1, 2]
+        assert chapters[0]["text"] == "第一章生成的正文。"
+        assert chapters[1]["title"] == "第二集"
+        # 断点续跑：再跑一次全部跳过
+        job2 = await sup.start_batch("chapters", [1, 2])
+        assert job2["status"] == "done" and job2["skipped"] == 2
+        assert all(p["has_text"] for p in sup.batch_plan())
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
+async def test_batch_generate_storyboard(tmp_project, settings):
+    import asyncio
+
+    from agent_video.storage.bible import ProjectBible, save_bible
+
+    llm = ScriptedLLM(
+        [
+            storyboard_response("ep01", 2),
+            {"verdict": "pass", "issues": []},
+            storyboard_response("ep02", 2),
+            {"verdict": "pass", "issues": []},
+        ]
+    )
+    ctx = build_context(tmp_project, settings=settings, llm=llm)
+    sup = Supervisor(ctx)
+    try:
+        save_bible(
+            ctx.paths,
+            ProjectBible.model_validate(
+                {
+                    "title": "测试",
+                    "outline": {
+                        "episodes": [
+                            {"ep_no": 1, "title": "第一集", "summary": "概要一"},
+                            {"ep_no": 2, "title": "第二集", "summary": "概要二"},
+                        ]
+                    },
+                }
+            ),
+        )
+        await sup.create_chapter("ch01", chapter_no=1, title="第一集", summary="概要一", text="第一章正文", generate=False)
+        await sup.create_chapter("ch02", chapter_no=2, title="第二集", summary="概要二", text="第二章正文", generate=False)
+        job = await sup.start_batch("storyboard", [1, 2])
+        for _ in range(200):
+            job = sup.get_batch_job(job["job_id"])
+            if job["status"] != "running":
+                break
+            await asyncio.sleep(0.02)
+        assert job["status"] == "done", job
+        assert job["done"] == 2 and job["failed"] == 0
+        assert len(ctx.repo.list_scenes("ep01")) == 2
+        assert len(ctx.repo.list_scenes("ep02")) == 2
+        assert all(p["has_scenes"] for p in sup.batch_plan())
+        # 已有分镜的集自动跳过
+        job2 = await sup.start_batch("storyboard", [1, 2])
+        assert job2["status"] == "done" and job2["skipped"] == 2
+    finally:
+        ctx.close()
+
+
+@pytest.mark.asyncio
 async def test_create_chapter_extracts_memory_facts(tmp_project, settings):
     llm = ScriptedLLM(
         [

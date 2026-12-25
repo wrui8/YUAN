@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { onMounted, onUnmounted, reactive, ref } from "vue";
 import { useRouter } from "vue-router";
 import { api, post, put, toast } from "../api";
 import { bumpRefresh, setEpisode } from "../store";
@@ -9,6 +9,9 @@ const chapters = ref<any[]>([]);
 const current = ref<any>(null);
 const showCreate = ref(false);
 const busy = ref(false);
+const sbBusy = ref(false);
+const sbElapsed = ref(0);
+let sbTimer: number | null = null;
 const bibleEpisodes = ref<any[]>([]);
 const createForm = reactive({ chapter_id: "", title: "", summary: "", text: "", generate: false });
 const sbForm = reactive({ episode_id: "", summary: "", part_no: "1", range_start: "", range_end: "" });
@@ -99,8 +102,14 @@ async function deleteChapter() {
 }
 
 async function storyboard() {
-  if (!current.value) return;
+  if (!current.value || sbBusy.value) return;
   busy.value = true;
+  sbBusy.value = true;
+  sbElapsed.value = 0;
+  if (sbTimer) window.clearInterval(sbTimer);
+  sbTimer = window.setInterval(() => {
+    sbElapsed.value += 1;
+  }, 1000);
   try {
     const body: any = { summary: sbForm.summary, part_no: Number(sbForm.part_no) || 1 };
     if (sbForm.episode_id.trim()) body.episode_id = sbForm.episode_id.trim();
@@ -116,6 +125,11 @@ async function storyboard() {
     toast(String(e), "err");
   } finally {
     busy.value = false;
+    sbBusy.value = false;
+    if (sbTimer) {
+      window.clearInterval(sbTimer);
+      sbTimer = null;
+    }
   }
 }
 
@@ -126,6 +140,10 @@ onMounted(() => {
       bibleEpisodes.value = b.outline?.episodes || [];
     })
     .catch(() => {});
+});
+
+onUnmounted(() => {
+  if (sbTimer) window.clearInterval(sbTimer);
 });
 </script>
 
@@ -215,7 +233,10 @@ onMounted(() => {
         <input class="input" style="width: 96px" type="number" v-model="sbForm.part_no" placeholder="段号" />
         <input class="input" style="width: 110px" type="number" v-model="sbForm.range_start" placeholder="正文起(字)" />
         <input class="input" style="width: 110px" type="number" v-model="sbForm.range_end" placeholder="正文止(字)" />
-        <button class="btn primary" :disabled="busy" @click="storyboard">生成分镜</button>
+        <button class="btn primary" :disabled="busy" @click="storyboard">{{ sbBusy ? "生成中…" : "生成分镜" }}</button>
+      </div>
+      <div v-if="sbBusy" class="muted" style="margin-top: 8px">
+        分镜生成中：分块生成 + 设定锁校验 + Critic 审校，长章节可能需要 1–3 分钟，请勿关闭或刷新页面…（已等待 {{ sbElapsed }} 秒）
       </div>
       <div class="muted" style="margin-top: 8px">
         一章可不等于一集：拆多集用不同段号 / 片段范围；多章合一集在接口用 chapter_ids 传入多个章节。

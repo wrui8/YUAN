@@ -274,4 +274,9 @@ async def test_review_scenes_thinking_fallback_on_empty():
     assert report["verdict"] == "pass"
     assert llm.kwargs[0].get("high_quality") is True
     assert not llm.kwargs[1].get("high_quality")
+    # 冷却期内下一次调用直接走非思考模式，不再空耗一次 thinking 调用
+    report2 = await review_scenes(llm, task_id="ep01", payload="{}")
+    assert report2["verdict"] == "pass"
+    assert len(llm.kwargs) == 3
+    assert not llm.kwargs[2].get("high_quality")
 

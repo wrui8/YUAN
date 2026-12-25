@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref } from "vue";
+import { computed, onMounted, reactive, ref } from "vue";
 import { api, confirmDialog, post, promptDialog, put, toast } from "../api";
 
 const saving = ref(false);
@@ -203,6 +203,54 @@ function blank() {
   };
 }
 const bible = reactive<any>(blank());
+
+// ---- 面板收起 / 展开（记住上次状态） ----
+const SECTIONS_KEY = "av_bible_collapsed";
+const collapsed = reactive<Record<string, boolean>>({ basic: false, characters: false, episodes: false });
+try {
+  const saved = JSON.parse(localStorage.getItem(SECTIONS_KEY) || "{}");
+  for (const k of Object.keys(collapsed)) if (typeof saved?.[k] === "boolean") collapsed[k] = saved[k];
+} catch {
+  /* ignore */
+}
+function toggleSection(key: string) {
+  collapsed[key] = !collapsed[key];
+  try {
+    localStorage.setItem(SECTIONS_KEY, JSON.stringify(collapsed));
+  } catch {
+    /* ignore */
+  }
+}
+function setAllSections(val: boolean) {
+  for (const k of Object.keys(collapsed)) collapsed[k] = val;
+  try {
+    localStorage.setItem(SECTIONS_KEY, JSON.stringify(collapsed));
+  } catch {
+    /* ignore */
+  }
+}
+const allCollapsed = computed(() => Object.values(collapsed).every(Boolean));
+const basicSummary = computed(() => {
+  const parts: string[] = [bible.title || "未命名"];
+  if (bible.genre) parts.push(bible.genre);
+  parts.push(`世界观 ${(bible.worldview || "").length} 字`);
+  const rules = String(bible.rulesText || "")
+    .split("\n")
+    .filter((s) => s.trim()).length;
+  parts.push(`铁律 ${rules} 条`);
+  return parts.join(" · ");
+});
+const charSummary = computed(() => {
+  const names = (bible.characters || []).map((c: any) => String(c.name || "").trim()).filter(Boolean);
+  const shown = names.slice(0, 6).join("、") + (names.length > 6 ? "…" : "");
+  return `${(bible.characters || []).length} 个角色${shown ? "：" + shown : ""}`;
+});
+const outlineSummary = computed(() => {
+  const eps = (bible.outline.episodes || []).filter(
+    (e: any) => String(e.title || "").trim() || String(e.summary || "").trim(),
+  );
+  return `${eps.length} 集 · 总大纲 ${(bible.outline.overall || "").length} 字`;
+});
 const splitting = ref(false);
 
 async function splitOutline() {
@@ -296,6 +344,9 @@ onMounted(load);
   <div class="page-head">
     <h2 class="page-title">框架 · 小说设定</h2>
     <span class="page-sub">BIBLE · 世界观 / 背景 / 角色 / 分集大纲</span>
+    <button class="btn ghost small" style="margin-left: auto" @click="setAllSections(!allCollapsed)">
+      {{ allCollapsed ? "展开全部" : "收起全部" }}
+    </button>
   </div>
 
   <div class="panel">
@@ -312,46 +363,57 @@ onMounted(load);
 
   <div class="panel">
     <div class="row" style="margin-bottom: 10px">
-      <strong>基本信息</strong>
+      <button class="section-toggle" :aria-expanded="!collapsed.basic" :title="collapsed.basic ? '展开基本信息' : '收起基本信息'" @click="toggleSection('basic')">
+        <span class="chev" :class="{ rotated: collapsed.basic }">▾</span>
+        <strong>基本信息</strong>
+      </button>
+      <span v-if="collapsed.basic" class="collapsed-summary">{{ basicSummary }}</span>
       <button class="btn primary small" :disabled="saving" style="margin-left: auto" @click="save">保存框架</button>
     </div>
-    <div class="row">
-      <input class="input" style="width: 220px" v-model="bible.title" placeholder="作品名" />
-      <input class="input" style="width: 180px" v-model="bible.genre" placeholder="题材（都市/玄幻/悬疑…）" />
-      <input class="input" style="width: 260px" v-model="bible.tone" placeholder="整体基调" />
-    </div>
-    <div class="row" style="margin-top: 10px">
-      <input class="input" style="flex: 1; min-width: 300px" v-model="bible.logline" placeholder="一句话简介 / logline" />
-    </div>
-    <div class="row" style="margin-top: 10px">
-      <input class="input" style="flex: 1; min-width: 300px" v-model="bible.style_guide"
-        placeholder="画风 / 文风指南（会用于生图风格与写作约束）" />
-    </div>
-    <div class="row" style="margin-top: 10px; align-items: flex-start">
-      <div style="flex: 1; min-width: 300px">
-        <div class="muted" style="margin-bottom: 4px">世界观</div>
-        <textarea class="textarea" rows="5" v-model="bible.worldview" placeholder="世界观设定（300-600 字）"></textarea>
+    <div v-show="!collapsed.basic">
+      <div class="row">
+        <input class="input" style="width: 220px" v-model="bible.title" placeholder="作品名" />
+        <input class="input" style="width: 180px" v-model="bible.genre" placeholder="题材（都市/玄幻/悬疑…）" />
+        <input class="input" style="width: 260px" v-model="bible.tone" placeholder="整体基调" />
       </div>
-      <div style="flex: 1; min-width: 300px">
-        <div class="muted" style="margin-bottom: 4px">故事背景 / 前史</div>
-        <textarea class="textarea" rows="5" v-model="bible.background" placeholder="故事发生前的背景与前史"></textarea>
+      <div class="row" style="margin-top: 10px">
+        <input class="input" style="flex: 1; min-width: 300px" v-model="bible.logline" placeholder="一句话简介 / logline" />
       </div>
-    </div>
-    <div style="margin-top: 10px">
-      <div class="muted" style="margin-bottom: 4px">写作铁律（每行一条，会注入章节与分镜生成）</div>
-      <textarea class="textarea" rows="3" v-model="bible.rulesText"
-        placeholder="例：男主说话简短克制 / 每章结尾留钩子"></textarea>
+      <div class="row" style="margin-top: 10px">
+        <input class="input" style="flex: 1; min-width: 300px" v-model="bible.style_guide"
+          placeholder="画风 / 文风指南（会用于生图风格与写作约束）" />
+      </div>
+      <div class="row" style="margin-top: 10px; align-items: flex-start">
+        <div style="flex: 1; min-width: 300px">
+          <div class="muted" style="margin-bottom: 4px">世界观</div>
+          <textarea class="textarea" rows="5" v-model="bible.worldview" placeholder="世界观设定（300-600 字）"></textarea>
+        </div>
+        <div style="flex: 1; min-width: 300px">
+          <div class="muted" style="margin-bottom: 4px">故事背景 / 前史</div>
+          <textarea class="textarea" rows="5" v-model="bible.background" placeholder="故事发生前的背景与前史"></textarea>
+        </div>
+      </div>
+      <div style="margin-top: 10px">
+        <div class="muted" style="margin-bottom: 4px">写作铁律（每行一条，会注入章节与分镜生成）</div>
+        <textarea class="textarea" rows="3" v-model="bible.rulesText"
+          placeholder="例：男主说话简短克制 / 每章结尾留钩子"></textarea>
+      </div>
     </div>
   </div>
 
   <div class="panel">
     <div class="row" style="margin-bottom: 10px">
-      <strong>角色设定（{{ bible.characters.length }}）</strong>
+      <button class="section-toggle" :aria-expanded="!collapsed.characters" :title="collapsed.characters ? '展开角色设定' : '收起角色设定'" @click="toggleSection('characters')">
+        <span class="chev" :class="{ rotated: collapsed.characters }">▾</span>
+        <strong>角色设定（{{ bible.characters.length }}）</strong>
+      </button>
+      <span v-if="collapsed.characters" class="collapsed-summary">{{ charSummary }}</span>
       <button class="btn small" @click="addCharacter">＋ 添加角色</button>
       <button class="btn small" title="从剪贴板粘贴角色卡并新增：支持 JSON（单个/数组），或每行「字段：内容」（角色名/定位/年龄/性别/外貌/性格/说话风格/常服/音色/背景），空行分隔多个角色" @click="pasteAdd">粘贴添加</button>
       <button v-if="bible.characters.length" class="btn ghost small" title="复制全部角色卡（JSON 数组），可在另一项目一键粘贴添加" @click="copyAllCharacters">复制全部</button>
       <span class="muted">角色卡可一键复制/粘贴填充；保存后自动同步为 characters/&lt;name&gt;/char_card.json</span>
     </div>
+    <div v-show="!collapsed.characters">
     <div v-if="!bible.characters.length" class="muted">还没有角色，可点「生成框架草案」或手动添加</div>
     <div v-for="(c, i) in bible.characters" :key="i" class="char-card">
       <div class="row">
@@ -375,23 +437,30 @@ onMounted(load);
         <textarea class="textarea" rows="2" style="flex: 1; min-width: 180px; width: auto" v-model="c.background" placeholder="人物背景"></textarea>
       </div>
     </div>
+    </div>
   </div>
 
   <div class="panel">
     <div class="row" style="margin-bottom: 10px">
-      <strong>分集大纲</strong>
+      <button class="section-toggle" :aria-expanded="!collapsed.episodes" :title="collapsed.episodes ? '展开分集大纲' : '收起分集大纲'" @click="toggleSection('episodes')">
+        <span class="chev" :class="{ rotated: collapsed.episodes }">▾</span>
+        <strong>分集大纲（{{ bible.outline.episodes.length }}）</strong>
+      </button>
+      <span v-if="collapsed.episodes" class="collapsed-summary">{{ outlineSummary }}</span>
       <button class="btn small" @click="addEpisode">＋ 添加分集</button>
       <button class="btn small" :disabled="splitting" title="把「总大纲」里的「第N集《标题》概要…」文字自动拆成多集分集大纲" @click="splitOutline">
         {{ splitting ? "解析中…" : "从总大纲拆成多集" }}
       </button>
       <span class="muted">「文」Tab 新建章节时可从分集大纲一键预填概要；批量生成按此列表逐集生成</span>
     </div>
-    <textarea class="textarea" rows="3" v-model="bible.outline.overall" placeholder="总大纲（主线 / 冲突 / 结局走向；也可按「第1集《标题》概要…」逐集粘贴，点上方按钮自动拆分）"></textarea>
-    <div v-for="(ep, i) in bible.outline.episodes" :key="i" class="row" style="margin-top: 10px; align-items: flex-start">
-      <input class="input" type="number" style="width: 70px" v-model.number="ep.ep_no" />
-      <input class="input" style="width: 200px" v-model="ep.title" placeholder="分集标题" />
-      <textarea class="textarea" rows="2" style="flex: 1; min-width: 260px; width: auto" v-model="ep.summary" placeholder="本集剧情概要（冲突 + 钩子）"></textarea>
-      <button class="btn ghost" @click="removeEpisode(i)">删除</button>
+    <div v-show="!collapsed.episodes">
+      <textarea class="textarea" rows="3" v-model="bible.outline.overall" placeholder="总大纲（主线 / 冲突 / 结局走向；也可按「第1集《标题》概要…」逐集粘贴，点上方按钮自动拆分）"></textarea>
+      <div v-for="(ep, i) in bible.outline.episodes" :key="i" class="row" style="margin-top: 10px; align-items: flex-start">
+        <input class="input" type="number" style="width: 70px" v-model.number="ep.ep_no" />
+        <input class="input" style="width: 200px" v-model="ep.title" placeholder="分集标题" />
+        <textarea class="textarea" rows="2" style="flex: 1; min-width: 260px; width: auto" v-model="ep.summary" placeholder="本集剧情概要（冲突 + 钩子）"></textarea>
+        <button class="btn ghost" @click="removeEpisode(i)">删除</button>
+      </div>
     </div>
   </div>
 
@@ -410,4 +479,18 @@ onMounted(load);
   transition: border-color 0.2s, background 0.2s;
 }
 .char-card:hover { border-color: var(--line-2); background: rgba(148, 163, 204, 0.055); }
+.section-toggle {
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer; user-select: none;
+  background: transparent; border: 0; padding: 0; font: inherit; color: inherit;
+}
+.section-toggle .chev {
+  display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 6px;
+  font-size: 11px; color: var(--muted);
+  background: rgba(148, 163, 204, 0.1); border: 1px solid var(--line-2);
+  transition: transform 0.2s ease, background 0.2s, color 0.2s;
+}
+.section-toggle .chev.rotated { transform: rotate(-90deg); }
+.section-toggle:hover .chev { background: rgba(124, 140, 255, 0.16); color: var(--ink); }
+.section-toggle:hover strong { color: var(--indigo); }
+.collapsed-summary { font-size: 12px; color: var(--faint); }
 </style>

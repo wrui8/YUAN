@@ -188,24 +188,24 @@ class Supervisor:
         }
 
     # ---------------------------------------------------------------- batch jobs
-    def outline_episodes(self) -> tuple[list[Any], bool]:
-        """返回 (有效分集大纲列表, 是否由总大纲文本自动解析而来)。
+    def outline_chapters(self) -> tuple[list[Any], bool]:
+        """返回 (有效分章大纲列表, 是否由总大纲文本自动解析而来)。
 
-        分集大纲列表为空/全是空白占位时，自动尝试从「总大纲」里按
-        「第N集《标题》正文…」格式拆分出多集（兼容用户把整份大纲贴进总大纲的情况）。
+        分章大纲列表为空/全是空白占位时，自动尝试从「总大纲」里按
+        「第N章《标题》正文…」（也兼容「第N集」写法）格式拆分出多章。
         """
-        from ..storage.bible import load_bible, parse_outline_episodes, usable_outline_episodes
+        from ..storage.bible import load_bible, parse_outline_chapters, usable_outline_chapters
 
         bible = load_bible(self.ctx.paths)
-        eps = usable_outline_episodes(bible)
-        if eps:
-            return eps, False
-        parsed = parse_outline_episodes(bible.outline.overall)
+        chapters = usable_outline_chapters(bible)
+        if chapters:
+            return chapters, False
+        parsed = parse_outline_chapters(bible.outline.overall)
         return parsed, bool(parsed)
 
     def batch_plan(self) -> list[dict[str, Any]]:
-        """按框架分集大纲列出每集的建章/正文/分镜状态（供批量面板使用）。"""
-        episodes, _ = self.outline_episodes()
+        """按框架分章大纲列出每章的建章/正文/分镜状态（供批量面板使用）。"""
+        outline_chs, _ = self.outline_chapters()
         chapters = self.repo.list_chapters(self.settings.project_name)
         by_no: dict[int, dict[str, Any]] = {}
         by_title: dict[str, dict[str, Any]] = {}
@@ -219,19 +219,19 @@ class Supervisor:
                 by_title.setdefault(title_key, c)
         tasks = {t["id"]: t for t in self.repo.list_tasks()}
         plan: list[dict[str, Any]] = []
-        for ep in sorted(episodes, key=lambda e: int(e.ep_no)):
-            ep_no = int(ep.ep_no)
-            ep_id = f"ep{ep_no:02d}"
-            title_key = (ep.title or "").strip()
-            ch = by_no.get(ep_no) or (by_title.get(title_key) if title_key else None)
+        for oc in sorted(outline_chs, key=lambda c: int(c.chapter_no)):
+            ch_no = int(oc.chapter_no)
+            ep_id = f"ep{ch_no:02d}"  # 默认第 N 章 ≈ 第 N 集（分镜/成片维度）
+            title_key = (oc.title or "").strip()
+            ch = by_no.get(ch_no) or (by_title.get(title_key) if title_key else None)
             text = str(ch.get("text") or "").strip() if ch else ""
             task = tasks.get(ep_id)
             plan.append(
                 {
-                    "ep_no": ep_no,
+                    "chapter_no": ch_no,
                     "episode_id": ep_id,
                     "title": title_key,
-                    "summary": ep.summary or "",
+                    "summary": oc.summary or "",
                     "chapter_id": ch["id"] if ch else None,
                     "chapter_title": (ch.get("title") or "") if ch else "",
                     "has_text": bool(text),
@@ -269,37 +269,37 @@ class Supervisor:
                 "done": job["done"],
                 "failed": job["failed"],
                 "skipped": job["skipped"],
-                "current_ep": job.get("current_ep"),
+                "current_no": job.get("current_no"),
             },
         )
 
-    async def start_batch(self, kind: str, ep_nos: list[int] | None = None) -> dict[str, Any]:
-        """启动后台批量任务：chapters=按大纲逐集生成正文；storyboard=按大纲逐集生成分镜。"""
+    async def start_batch(self, kind: str, chapter_nos: list[int] | None = None) -> dict[str, Any]:
+        """启动后台批量任务：chapters=按分章大纲逐章生成正文；storyboard=按章对应集逐集生成分镜。"""
         if any(j.get("status") == "running" for j in self._batch_jobs.values()):
             raise PermanentError("已有批量任务在运行中，请等待完成或先点击停止")
         kind = (kind or "").strip().lower()
         if kind not in ("chapters", "storyboard"):
             raise PermanentError(f"未知批量类型: {kind}")
-        eps, parsed_from_overall = self.outline_episodes()
+        outline_chs, parsed_from_overall = self.outline_chapters()
         if parsed_from_overall:
             from ..storage.bible import load_bible, save_bible
 
             bible = load_bible(self.ctx.paths)
-            bible.outline.episodes = eps
+            bible.outline.chapters = outline_chs
             save_bible(self.ctx.paths, bible)
-            self.events.publish("bible.outline_parsed", {"episodes": len(eps)})
-            logger.info("已从总大纲自动解析 %d 集写入分集大纲", len(eps))
+            self.events.publish("bible.outline_parsed", {"chapters": len(outline_chs)})
+            logger.info("已从总大纲自动解析 %d 章写入分章大纲", len(outline_chs))
         plan = self.batch_plan()
         if not plan:
             raise PermanentError(
-                "框架里还没有分集大纲：请先到「框架」Tab 填写分集大纲"
-                "（或在「总大纲」里按「第1集《标题》正文…」格式粘贴，系统会自动识别拆成多集）"
+                "框架里还没有分章大纲：请先到「框架」Tab 填写分章大纲"
+                "（或在「总大纲」里按「第1章《标题》正文…」格式粘贴，系统会自动识别拆成多章）"
             )
-        if ep_nos:
-            wanted = {int(n) for n in ep_nos}
-            plan = [p for p in plan if p["ep_no"] in wanted]
+        if chapter_nos:
+            wanted = {int(n) for n in chapter_nos}
+            plan = [p for p in plan if p["chapter_no"] in wanted]
             if not plan:
-                raise PermanentError("所选分集不在框架分集大纲中")
+                raise PermanentError("所选章节不在框架分章大纲中")
         items: list[dict[str, Any]] = []
         for p in plan:
             if kind == "chapters":
@@ -308,7 +308,7 @@ class Supervisor:
                 status = "skipped" if p["has_scenes"] else "pending"
             items.append(
                 {
-                    "ep_no": p["ep_no"],
+                    "chapter_no": p["chapter_no"],
                     "episode_id": p["episode_id"],
                     "title": p["title"],
                     "status": status,
@@ -317,15 +317,17 @@ class Supervisor:
                 }
             )
         job_id = f"batch_{kind}_{uuid4().hex[:8]}"
+        unit = "章" if kind == "chapters" else "集"
         job: dict[str, Any] = {
             "job_id": job_id,
             "kind": kind,
+            "unit": unit,
             "status": "running",
             "total": len(items),
             "done": 0,
             "failed": 0,
             "skipped": sum(1 for i in items if i["status"] == "skipped"),
-            "current_ep": None,
+            "current_no": None,
             "stop_requested": False,
             "items": items,
             "message": "",
@@ -340,7 +342,7 @@ class Supervisor:
         if not any(i["status"] == "pending" for i in items):
             job["status"] = "done"
             job["finished_at"] = now_iso()
-            job["message"] = "所选分集均已处理过，无需重复生成"
+            job["message"] = f"所选{unit}均已处理过，无需重复生成"
             self._publish_batch(job, "batch.done")
             return self.get_batch_job(job_id) or job
         if kind == "chapters":
@@ -356,7 +358,8 @@ class Supervisor:
             raise PermanentError("批量任务不存在或已过期")
         if job.get("status") == "running":
             job["stop_requested"] = True
-            job["message"] = "已请求停止：当前集完成后停止，其余保持待处理"
+            unit = job.get("unit") or ("章" if job.get("kind") == "chapters" else "集")
+            job["message"] = f"已请求停止：当前{unit}完成后停止，其余保持待处理"
         return self.get_batch_job(job_id) or job
 
     def _finish_batch(self, job: dict[str, Any]) -> None:
@@ -366,10 +369,11 @@ class Supervisor:
             job["status"] = "failed"
         else:
             job["status"] = "done"
-        job["current_ep"] = None
+        job["current_no"] = None
         job["finished_at"] = now_iso()
+        unit = job.get("unit") or ("章" if job.get("kind") == "chapters" else "集")
         if not job.get("message"):
-            job["message"] = f"完成 {job['done']} 集，失败 {job['failed']} 集，跳过 {job['skipped']} 集"
+            job["message"] = f"完成 {job['done']} {unit}，失败 {job['failed']} {unit}，跳过 {job['skipped']} {unit}"
         self._publish_batch(job, "batch.done")
 
     async def _run_batch_chapters(self, job: dict[str, Any], plan: list[dict[str, Any]]) -> None:
@@ -379,18 +383,18 @@ class Supervisor:
                     continue
                 if job["stop_requested"]:
                     break
-                job["current_ep"] = item["ep_no"]
+                job["current_no"] = item["chapter_no"]
                 item["status"] = "running"
                 self._publish_batch(job)
                 try:
                     chapter_id = item.get("chapter_id")
                     if not chapter_id:
                         ch_id = self.repo.next_chapter_id()
-                        title = p["title"] or f"第{item['ep_no']}集"
+                        title = p["title"] or f"第{item['chapter_no']}章"
                         ch = self.repo.create_chapter(
                             ch_id,
                             self.settings.project_name,
-                            chapter_no=int(item["ep_no"]),
+                            chapter_no=int(item["chapter_no"]),
                             title=title,
                             summary=p["summary"] or "",
                             text="",
@@ -405,7 +409,7 @@ class Supervisor:
                     item["status"] = "done"
                     job["done"] += 1
                 except Exception as exc:
-                    logger.warning("批量生成第 %s 集正文失败: %s", item["ep_no"], exc)
+                    logger.warning("批量生成第 %s 章正文失败: %s", item["chapter_no"], exc)
                     item["status"] = "failed"
                     item["error"] = str(exc)[:300]
                     job["failed"] += 1
@@ -420,7 +424,7 @@ class Supervisor:
                     continue
                 if job["stop_requested"]:
                     break
-                job["current_ep"] = item["ep_no"]
+                job["current_no"] = item["chapter_no"]
                 item["status"] = "running"
                 self._publish_batch(job)
                 try:
@@ -435,7 +439,7 @@ class Supervisor:
                     item["status"] = "done"
                     job["done"] += 1
                 except Exception as exc:
-                    logger.warning("批量生成第 %s 集分镜失败: %s", item["ep_no"], exc)
+                    logger.warning("批量生成第 %s 集分镜失败: %s", item["chapter_no"], exc)
                     item["status"] = "failed"
                     item["error"] = str(exc)[:300]
                     job["failed"] += 1
@@ -525,7 +529,7 @@ class Supervisor:
         return updated or task
 
     async def draft_bible(self, premise: str) -> dict[str, Any]:
-        """框架 Tab：按一句话灵感生成完整框架草案（世界观/角色/分集大纲）。"""
+        """框架 Tab：按一句话灵感生成完整框架草案（世界观/角色/分章大纲）。"""
         from ..agents.bible_draft import draft_bible as _draft
 
         data = await _draft(self.ctx.llm, premise=premise)

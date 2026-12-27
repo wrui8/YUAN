@@ -179,7 +179,7 @@ def build_default_registry() -> ToolRegistry:
     reg.register(
         ToolSpec(
             "outline.read",
-            "读取本集大纲/摘要",
+            "读取本章大纲/摘要",
             args_schema={"type": "object", "properties": {}},
             handler=_outline_read,
         )

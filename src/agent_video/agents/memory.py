@@ -18,26 +18,29 @@ def _episode_no_from_id(*ids: str | None) -> int | None:
     return None
 
 
-def _resolve_episode_no(bible, task_id=None, episode_id=None, lore_query=None) -> int | None:
-    """显式 epNN 优先；否则用摘要/标题匹配分集大纲（避免 ch03 被误当第 3 集）。"""
+def _resolve_chapter_no(bible, task_id=None, episode_id=None, lore_query=None) -> int | None:
+    """解析当前要用的「章号」：显式 epNN/chNN 优先；否则用摘要/标题匹配分章大纲。
+
+    避免 ch03 被误当第 3 集之类的情况（chNN/epNN 数字对应章号，便于分镜时按同号取本章大纲）。
+    """
     n = _episode_no_from_id(task_id, episode_id)
     if n is not None:
         return n
     q = str(lore_query or "").strip()
     if not q:
         return None
-    for e in bible.outline.episodes:
-        s = (e.summary or "").strip()
-        t = (e.title or "").strip()
+    for c in bible.outline.chapters:
+        s = (c.summary or "").strip()
+        t = (c.title or "").strip()
         if s and (q.startswith(s[:15]) or s[:15] in q or q in s):
-            return int(e.ep_no)
+            return int(c.chapter_no)
         if t and t in q:
-            return int(e.ep_no)
+            return int(c.chapter_no)
     return None
 
 
 class ContextBuilder:
-    """上下文组装器：固定前缀（框架圣经：角色/铁律/本集大纲）→ 其他角色卡 → 前情 → 事实检索。"""
+    """上下文组装器：固定前缀（框架圣经：角色/铁律/本章大纲）→ 其他角色卡 → 前情 → 事实检索。"""
 
     def __init__(self, repo: Repo, settings: Settings, paths: ProjectPaths | None = None):
         self.repo = repo
@@ -71,8 +74,8 @@ class ContextBuilder:
                 from ..storage.bible import bible_to_text, load_bible
 
                 bible = load_bible(self.paths)
-                ep_no = _resolve_episode_no(bible, task_id, episode_id, lore_query)
-                bt = bible_to_text(bible, max_chars=4200, episode_no=ep_no)
+                chapter_no = _resolve_chapter_no(bible, task_id, episode_id, lore_query)
+                bt = bible_to_text(bible, max_chars=4200, chapter_no=chapter_no)
                 if bt:
                     parts.append(bt)
                 covered_names = {c.name.strip() for c in bible.characters if c.name.strip()}
@@ -124,7 +127,7 @@ class ContextBuilder:
             facts = self.repo.search_canon(self.settings.project_name, lore_query, limit=5)
             for f in facts:
                 parts.append(f"[事实] {f['subject']} {f['predicate']} = {f['value']}")
-        # 按块装配（优先保留前面整块），避免全局截断把本集大纲/角色卡从中间切断
+        # 按块装配（优先保留前面整块），避免全局截断把本章大纲/角色卡从中间切断
         out: list[str] = []
         used = 0
         for part in parts:

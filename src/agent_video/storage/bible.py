@@ -1,8 +1,11 @@
-"""项目框架（小说圣经）：世界观 / 背景 / 角色 / 分集大纲等顶层设定。
+"""项目框架（小说圣经）：世界观 / 背景 / 角色 / 分章大纲等顶层设定。
 
 存储：项目根目录 `bible.json`（人工可编辑）；
 保存时会把 `characters` 同步为 `characters/<name>/char_card.json`；
 文本/分镜生成时由 ContextBuilder 注入作为固定上下文。
+
+概念说明：大纲是「章」维度的（文本生产单位），章号/章标题/本章概要；
+「集」是分镜/视听成片维度（episodes），默认第 N 章≈第 N 集，支持一章拆多集 / 多章合一集。
 """
 
 from __future__ import annotations
@@ -12,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from ..util import atomic_write_text
 
@@ -34,12 +37,16 @@ class BibleCharacter(BaseModel):
     costume_images: dict[str, list[str]] = Field(default_factory=dict)
 
 
-class OutlineEpisode(BaseModel):
+class OutlineChapter(BaseModel):
     model_config = ConfigDict(extra="allow")
 
-    ep_no: int = 1
+    chapter_no: int = 1
     title: str = ""
     summary: str = ""
+
+
+# 兼容旧名称（历史代码/数据里叫 OutlineEpisode / ep_no）
+OutlineEpisode = OutlineChapter
 
 
 class BibleOutline(BaseModel):
@@ -47,7 +54,28 @@ class BibleOutline(BaseModel):
 
     overall: str = ""
     volumes: list[dict[str, Any]] = Field(default_factory=list)
-    episodes: list[OutlineEpisode] = Field(default_factory=list)
+    chapters: list[OutlineChapter] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_legacy_episodes(cls, data: Any) -> Any:
+        """旧数据兼容：outline.episodes(ep_no) → outline.chapters(chapter_no)。"""
+        if not isinstance(data, dict):
+            return data
+        data = dict(data)
+        legacy = data.pop("episodes", None)
+        if not data.get("chapters") and isinstance(legacy, list):
+            chapters: list[dict[str, Any]] = []
+            for item in legacy:
+                if not isinstance(item, dict):
+                    continue
+                it = dict(item)
+                if "chapter_no" not in it and "ep_no" in it:
+                    it["chapter_no"] = it.pop("ep_no")
+                it.pop("ep_no", None)
+                chapters.append(it)
+            data["chapters"] = chapters
+        return data
 
 
 class ProjectBible(BaseModel):
@@ -147,11 +175,14 @@ def save_bible(paths, bible: ProjectBible) -> ProjectBible:
     return bible
 
 
-_OUTLINE_EP_RE = re.compile(r"第\s*(\d+)\s*集\s*(?:[《【「]\s*(?P<bracket>[^》】」\n]*?)\s*[》】」])?")
+_OUTLINE_EP_RE = re.compile(r"第\s*(\d+)\s*[集章]\s*(?:[《【「]\s*(?P<bracket>[^》】」\n]*?)\s*[》】」])?")
 
 
-def parse_outline_episodes(text: str) -> list[OutlineEpisode]:
-    """从「第N集《标题》正文…」形式的总大纲文本解析出分集大纲列表（自动拆分多集）。"""
+def parse_outline_chapters(text: str) -> list[OutlineChapter]:
+    """从「第N章《标题》正文…」形式的总大纲文本解析出分章大纲列表（自动拆分多章）。
+
+    同时兼容「第N集《标题》…」的历史写法（按章解析，章号=数字）。
+    """
     raw = (text or "").strip()
     if not raw:
         return []
@@ -159,12 +190,12 @@ def parse_outline_episodes(text: str) -> list[OutlineEpisode]:
     if not matches:
         return []
     seen: set[int] = set()
-    episodes: list[OutlineEpisode] = []
+    chapters: list[OutlineChapter] = []
     for i, m in enumerate(matches):
-        ep_no = int(m.group(1))
-        if ep_no in seen:
+        chapter_no = int(m.group(1))
+        if chapter_no in seen:
             continue
-        seen.add(ep_no)
+        seen.add(chapter_no)
         start = m.end()
         end = matches[i + 1].start() if i + 1 < len(matches) else len(raw)
         chunk = raw[start:end].strip()
@@ -179,20 +210,25 @@ def parse_outline_episodes(text: str) -> list[OutlineEpisode]:
             summary = summary[len(title):].lstrip("：: \n")
         if not summary and not title:
             continue
-        episodes.append(OutlineEpisode(ep_no=ep_no, title=title, summary=summary))
-    return sorted(episodes, key=lambda e: e.ep_no)
+        chapters.append(OutlineChapter(chapter_no=chapter_no, title=title, summary=summary))
+    return sorted(chapters, key=lambda c: c.chapter_no)
 
 
-def usable_outline_episodes(bible: ProjectBible) -> list[OutlineEpisode]:
-    """过滤掉空白占位项后的有效分集大纲。"""
+def usable_outline_chapters(bible: ProjectBible) -> list[OutlineChapter]:
+    """过滤掉空白占位项后的有效分章大纲。"""
     return sorted(
-        [e for e in bible.outline.episodes if (e.title or "").strip() or (e.summary or "").strip()],
-        key=lambda e: int(e.ep_no),
+        [c for c in bible.outline.chapters if (c.title or "").strip() or (c.summary or "").strip()],
+        key=lambda c: int(c.chapter_no),
     )
 
 
+# 兼容旧函数名
+parse_outline_episodes = parse_outline_chapters
+usable_outline_episodes = usable_outline_chapters
+
+
 def _episode_beats(summary: str) -> list[str]:
-    """把本集大纲概要按句拆成可检查的要点 B1/B2/...（过滤引号等纯标点残片）。"""
+    """把本章大纲概要按句拆成可检查的要点 B1/B2/...（过滤引号等纯标点残片）。"""
     text = (summary or "").strip()
     if not text:
         return []
@@ -204,8 +240,8 @@ def _episode_beats(summary: str) -> list[str]:
     return chunks or [text]
 
 
-def bible_to_text(bible: ProjectBible, max_chars: int = 4200, episode_no: int | None = None) -> str:
-    """按优先级装配框架上下文：角色设定/写作铁律/本集大纲优先完整保留，超出预算才裁后面的段。"""
+def bible_to_text(bible: ProjectBible, max_chars: int = 4200, chapter_no: int | None = None) -> str:
+    """按优先级装配框架上下文：角色设定/写作铁律/本章大纲优先完整保留，超出预算才裁后面的段。"""
     sep = chr(10)
     sections: list[str] = []
     head: list[str] = []
@@ -239,12 +275,12 @@ def bible_to_text(bible: ProjectBible, max_chars: int = 4200, episode_no: int | 
                     row += f"；{label}={anchor_val}"
             lines.append(row)
         sections.append("【角色设定（不可更改）】" + sep + sep.join(lines))
-    eps = sorted(bible.outline.episodes, key=lambda e: e.ep_no)
-    if episode_no is not None:
-        for e in eps:
-            if int(e.ep_no) == int(episode_no):
-                block = f"【本集大纲】第{episode_no}集《{e.title}》（必须覆盖全部要点）"
-                beats = _episode_beats(e.summary)
+    chs = sorted(bible.outline.chapters, key=lambda c: c.chapter_no)
+    if chapter_no is not None:
+        for c in chs:
+            if int(c.chapter_no) == int(chapter_no):
+                block = f"【本章大纲】第{chapter_no}章《{c.title}》（必须覆盖全部要点）"
+                beats = _episode_beats(c.summary)
                 if beats:
                     block += sep + sep.join(f"- B{i + 1} {b}" for i, b in enumerate(beats))
                 sections.append(block)
@@ -256,12 +292,12 @@ def bible_to_text(bible: ProjectBible, max_chars: int = 4200, episode_no: int | 
     if bible.outline.overall:
         sections.append(f"【总大纲】{bible.outline.overall}")
     other = [
-        f"- 第{e.ep_no}集《{e.title}》：{e.summary}"
-        for e in eps
-        if episode_no is None or int(e.ep_no) != int(episode_no)
+        f"- 第{c.chapter_no}章《{c.title}》：{c.summary}"
+        for c in chs
+        if chapter_no is None or int(c.chapter_no) != int(chapter_no)
     ]
     if other:
-        sections.append("【其他分集大纲（参考）】" + sep + sep.join(other))
+        sections.append("【其他分章大纲（参考）】" + sep + sep.join(other))
     out: list[str] = []
     used = 0
     for sec in sections:

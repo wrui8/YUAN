@@ -198,7 +198,7 @@ function blank() {
   return {
     title: "", genre: "", logline: "", tone: "", style_guide: "",
     worldview: "", background: "", rulesText: "",
-    outline: { overall: "", volumes: [], episodes: [] as any[] },
+    outline: { overall: "", volumes: [], chapters: [] as any[] },
     characters: [] as any[],
   };
 }
@@ -206,7 +206,7 @@ const bible = reactive<any>(blank());
 
 // ---- 面板收起 / 展开（记住上次状态） ----
 const SECTIONS_KEY = "av_bible_collapsed";
-const collapsed = reactive<Record<string, boolean>>({ basic: false, characters: false, episodes: false });
+const collapsed = reactive<Record<string, boolean>>({ basic: false, characters: false, chapters: false });
 try {
   const saved = JSON.parse(localStorage.getItem(SECTIONS_KEY) || "{}");
   for (const k of Object.keys(collapsed)) if (typeof saved?.[k] === "boolean") collapsed[k] = saved[k];
@@ -246,10 +246,10 @@ const charSummary = computed(() => {
   return `${(bible.characters || []).length} 个角色${shown ? "：" + shown : ""}`;
 });
 const outlineSummary = computed(() => {
-  const eps = (bible.outline.episodes || []).filter(
-    (e: any) => String(e.title || "").trim() || String(e.summary || "").trim(),
+  const chs = (bible.outline.chapters || []).filter(
+    (c: any) => String(c.title || "").trim() || String(c.summary || "").trim(),
   );
-  return `${eps.length} 集 · 总大纲 ${(bible.outline.overall || "").length} 字`;
+  return `${chs.length} 章 · 总大纲 ${(bible.outline.overall || "").length} 字`;
 });
 const splitting = ref(false);
 
@@ -258,22 +258,22 @@ async function splitOutline() {
   try {
     const r = await post("/api/bible/parse-outline", { text: bible.outline.overall || "" });
     if (!r.count) {
-      toast("没有在总大纲里识别到「第N集《标题》概要」格式的分集，可把分集大纲文字贴到「总大纲」后再试", "warn");
+      toast("没有在总大纲里识别到「第N章《标题》概要」格式的分章，可把分章大纲文字贴到「总大纲」后再试", "warn");
       return;
     }
-    const existing = (bible.outline.episodes || []).filter(
-      (e: any) => String(e.title || "").trim() || String(e.summary || "").trim(),
+    const existing = (bible.outline.chapters || []).filter(
+      (c: any) => String(c.title || "").trim() || String(c.summary || "").trim(),
     );
     if (existing.length) {
       const ok = await confirmDialog({
-        title: "覆盖现有分集大纲？",
-        message: `识别到 ${r.count} 集，将替换现有的 ${existing.length} 条分集大纲（点「保存框架」后才写入）。`,
+        title: "覆盖现有分章大纲？",
+        message: `识别到 ${r.count} 章，将替换现有的 ${existing.length} 条分章大纲（点「保存框架」后才写入）。`,
         okText: "替换",
       });
       if (!ok) return;
     }
-    bible.outline.episodes = r.episodes;
-    toast(`已解析 ${r.count} 集，请检查后点「保存框架」`);
+    bible.outline.chapters = r.chapters;
+    toast(`已解析 ${r.count} 章，请检查后点「保存框架」`);
   } catch (e: any) {
     toast(e, "err");
   } finally {
@@ -290,7 +290,11 @@ function applyBible(data: any) {
     outline: {
       overall: data.outline?.overall || "",
       volumes: data.outline?.volumes || [],
-      episodes: Array.isArray(data.outline?.episodes) ? data.outline.episodes : [],
+      chapters: Array.isArray(data.outline?.chapters)
+        ? data.outline.chapters
+        : Array.isArray(data.outline?.episodes)
+          ? data.outline.episodes.map((e: any) => ({ chapter_no: e.chapter_no ?? e.ep_no ?? 1, title: e.title || "", summary: e.summary || "" }))
+          : [],
     },
     characters: Array.isArray(data.characters) ? data.characters : [],
   });
@@ -330,12 +334,12 @@ function addCharacter() {
   bible.characters.push(newCharacter());
 }
 function removeCharacter(i: number) { bible.characters.splice(i, 1); }
-function addEpisode() {
-  const nums = bible.outline.episodes.map((e: any) => Number(e.ep_no) || 0);
+function addChapter() {
+  const nums = (bible.outline.chapters || []).map((c: any) => Number(c.chapter_no) || 0);
   const next = nums.length ? Math.max(...nums) + 1 : 1;
-  bible.outline.episodes.push({ ep_no: next, title: "", summary: "" });
+  bible.outline.chapters.push({ chapter_no: next, title: "", summary: "" });
 }
-function removeEpisode(i: number) { bible.outline.episodes.splice(i, 1); }
+function removeChapter(i: number) { bible.outline.chapters.splice(i, 1); }
 
 onMounted(load);
 </script>
@@ -343,7 +347,7 @@ onMounted(load);
 <template>
   <div class="page-head">
     <h2 class="page-title">框架 · 小说设定</h2>
-    <span class="page-sub">BIBLE · 世界观 / 背景 / 角色 / 分集大纲</span>
+    <span class="page-sub">BIBLE · 世界观 / 背景 / 角色 / 分章大纲</span>
     <button class="btn ghost small" style="margin-left: auto" @click="setAllSections(!allCollapsed)">
       {{ allCollapsed ? "展开全部" : "收起全部" }}
     </button>
@@ -352,7 +356,7 @@ onMounted(load);
   <div class="panel">
     <div class="row" style="margin-bottom: 10px">
       <strong>AI 一键搭框架</strong>
-      <span class="muted">输入一句话灵感/题材，自动生成世界观、角色与分集大纲草案（可修改后再保存）</span>
+      <span class="muted">输入一句话灵感/题材，自动生成世界观、角色与分章大纲草案（可修改后再保存）</span>
     </div>
     <div class="row">
       <input class="input" style="flex: 1; min-width: 260px" v-model="premise"
@@ -442,24 +446,24 @@ onMounted(load);
 
   <div class="panel">
     <div class="row" style="margin-bottom: 10px">
-      <button class="section-toggle" :aria-expanded="!collapsed.episodes" :title="collapsed.episodes ? '展开分集大纲' : '收起分集大纲'" @click="toggleSection('episodes')">
-        <span class="chev" :class="{ rotated: collapsed.episodes }">▾</span>
-        <strong>分集大纲（{{ bible.outline.episodes.length }}）</strong>
+      <button class="section-toggle" :aria-expanded="!collapsed.chapters" :title="collapsed.chapters ? '展开分章大纲' : '收起分章大纲'" @click="toggleSection('chapters')">
+        <span class="chev" :class="{ rotated: collapsed.chapters }">▾</span>
+        <strong>分章大纲（{{ bible.outline.chapters.length }}）</strong>
       </button>
-      <span v-if="collapsed.episodes" class="collapsed-summary">{{ outlineSummary }}</span>
-      <button class="btn small" @click="addEpisode">＋ 添加分集</button>
-      <button class="btn small" :disabled="splitting" title="把「总大纲」里的「第N集《标题》概要…」文字自动拆成多集分集大纲" @click="splitOutline">
-        {{ splitting ? "解析中…" : "从总大纲拆成多集" }}
+      <span v-if="collapsed.chapters" class="collapsed-summary">{{ outlineSummary }}</span>
+      <button class="btn small" @click="addChapter">＋ 添加分章</button>
+      <button class="btn small" :disabled="splitting" title="把「总大纲」里的「第N章《标题》概要…」文字自动拆成多章分章大纲" @click="splitOutline">
+        {{ splitting ? "解析中…" : "从总大纲拆成多章" }}
       </button>
-      <span class="muted">「文」Tab 新建章节时可从分集大纲一键预填概要；批量生成按此列表逐集生成</span>
+      <span class="muted">生文维度按「章」组织：「文」Tab 新建章节时可预填本章概要，批量生成正文按此列表逐章生成</span>
     </div>
-    <div v-show="!collapsed.episodes">
-      <textarea class="textarea" rows="3" v-model="bible.outline.overall" placeholder="总大纲（主线 / 冲突 / 结局走向；也可按「第1集《标题》概要…」逐集粘贴，点上方按钮自动拆分）"></textarea>
-      <div v-for="(ep, i) in bible.outline.episodes" :key="i" class="row" style="margin-top: 10px; align-items: flex-start">
-        <input class="input" type="number" style="width: 70px" v-model.number="ep.ep_no" />
-        <input class="input" style="width: 200px" v-model="ep.title" placeholder="分集标题" />
-        <textarea class="textarea" rows="2" style="flex: 1; min-width: 260px; width: auto" v-model="ep.summary" placeholder="本集剧情概要（冲突 + 钩子）"></textarea>
-        <button class="btn ghost" @click="removeEpisode(i)">删除</button>
+    <div v-show="!collapsed.chapters">
+      <textarea class="textarea" rows="3" v-model="bible.outline.overall" placeholder="总大纲（主线 / 冲突 / 结局走向；也可按「第1章《标题》概要…」逐章粘贴，点上方按钮自动拆分）"></textarea>
+      <div v-for="(ch, i) in bible.outline.chapters" :key="i" class="row" style="margin-top: 10px; align-items: flex-start">
+        <input class="input" type="number" style="width: 70px" v-model.number="ch.chapter_no" title="章号" />
+        <input class="input" style="width: 200px" v-model="ch.title" placeholder="章标题" />
+        <textarea class="textarea" rows="2" style="flex: 1; min-width: 260px; width: auto" v-model="ch.summary" placeholder="本章剧情概要（冲突 + 钩子）"></textarea>
+        <button class="btn ghost" @click="removeChapter(i)">删除</button>
       </div>
     </div>
   </div>

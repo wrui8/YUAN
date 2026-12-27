@@ -24,7 +24,7 @@ def test_bible_save_syncs_char_cards(tmp_project, settings):
                 {"name": "女主", "role": "女主", "appearance": "蓝色雨伞", "voice_type": "female_young"},
             ],
             "outline": {"overall": "三年后重逢",
-                        "episodes": [{"ep_no": 1, "title": "雨夜", "summary": "男主在霓虹街头遇见失踪三年的她"}]},
+                        "chapters": [{"chapter_no": 1, "title": "雨夜", "summary": "男主在霓虹街头遇见失踪三年的她"}]},
         })
         save_bible(ctx.paths, bible)
         assert (tmp_project / "bible.json").exists()
@@ -33,7 +33,7 @@ def test_bible_save_syncs_char_cards(tmp_project, settings):
         assert ctx.paths.character_base_dir("女主").exists()
         loaded = load_bible(ctx.paths)
         assert loaded.title == "雨夜重逢" and len(loaded.characters) == 2
-        assert loaded.outline.episodes[0].ep_no == 1
+        assert loaded.outline.chapters[0].chapter_no == 1
         txt = bible_to_text(loaded)
         assert "霓虹都市" in txt and "男主" in txt and "雨夜" in txt
     finally:
@@ -58,14 +58,14 @@ def test_context_builder_injects_bible_and_episode_outline(tmp_project, settings
         bible = ProjectBible.model_validate({
             "title": "雨夜重逢",
             "worldview": "近未来霓虹都市世界观",
-            "outline": {"episodes": [{"ep_no": 1, "title": "雨夜", "summary": "男主在霓虹街头遇见失踪三年的她"}]},
+            "outline": {"chapters": [{"chapter_no": 1, "title": "雨夜", "summary": "男主在霓虹街头遇见失踪三年的她"}]},
             "characters": [{"name": "男主", "appearance": "黑发"}],
         })
         save_bible(ctx.paths, bible)
         text = ContextBuilder(ctx.repo, settings, ctx.paths).project_context(episode_id="ep01")
         assert "近未来霓虹都市世界观" in text
         assert "男主在霓虹街头遇见失踪三年的她" in text
-        assert "【本集大纲】" in text
+        assert "【本章大纲】" in text
     finally:
         ctx.close()
 
@@ -79,7 +79,7 @@ def test_bible_api_get_put_draft(tmp_project, settings):
     draft = {
         "title": "AI 草案", "genre": "都市", "logline": "一句话",
         "worldview": "草案世界观", "characters": [{"name": "男主", "role": "主角", "appearance": "黑发"}],
-        "outline": {"overall": "总纲", "episodes": [{"ep_no": 1, "title": "第一集", "summary": "概要"}]},
+        "outline": {"overall": "总纲", "chapters": [{"chapter_no": 1, "title": "第一章", "summary": "概要"}]},
     }
     c, ctx = _client(tmp_project, settings, [draft])
     try:
@@ -91,7 +91,7 @@ def test_bible_api_get_put_draft(tmp_project, settings):
         assert (tmp_project / "bible.json").exists()
         assert ctx.paths.char_card_path("男主").exists()
         g = c.get("/api/bible").json()
-        assert g["worldview"] == "草案世界观" and g["outline"]["episodes"][0]["title"] == "第一集"
+        assert g["worldview"] == "草案世界观" and g["outline"]["chapters"][0]["title"] == "第一章"
     finally:
         ctx.close()
 
@@ -120,29 +120,39 @@ def test_voice_profiles_fallback_for_new_types(tmp_path):
     assert vp.get("unknown_type").voice_id == "zf_xiaoxiao"  # 未知 -> default
 
 
-def test_parse_outline_episodes_from_overall():
-    from agent_video.storage.bible import parse_outline_episodes
+def test_parse_outline_chapters_from_overall():
+    from agent_video.storage.bible import parse_outline_chapters
 
-    text = "第1集《云门初启》 第一句。第二句。\n\n第2集《莫心初鸣》 开始。\n第10集《认主》 终局。"
-    eps = parse_outline_episodes(text)
-    assert [e.ep_no for e in eps] == [1, 2, 10]
-    assert eps[0].title == "云门初启" and "第一句" in eps[0].summary
-    assert eps[1].title == "莫心初鸣"
-    assert parse_outline_episodes("没有分集标记") == []
-    eps2 = parse_outline_episodes("第1集：雨夜\n正文一。\n第2集 无标题概要")
-    assert eps2[0].title == "雨夜" and "正文一" in eps2[0].summary
-    assert eps2[1].ep_no == 2 and eps2[1].summary == "无标题概要"
+    text = "第1集《云门初启》 第一句。第二句。\n\n第2章《莫心初鸣》 开始。\n第10章《认主》 终局。"
+    chs = parse_outline_chapters(text)
+    assert [c.chapter_no for c in chs] == [1, 2, 10]
+    assert chs[0].title == "云门初启" and "第一句" in chs[0].summary
+    assert chs[1].title == "莫心初鸣"
+    assert parse_outline_chapters("没有分章标记") == []
+    chs2 = parse_outline_chapters("第1章：雨夜\n正文一。\n第2章 无标题概要")
+    assert chs2[0].title == "雨夜" and "正文一" in chs2[0].summary
+    assert chs2[1].chapter_no == 2 and chs2[1].summary == "无标题概要"
+
+
+def test_outline_legacy_episodes_migrates_to_chapters():
+    b = ProjectBible.model_validate(
+        {"outline": {"episodes": [{"ep_no": 3, "title": "旧集", "summary": "旧概要"}]}}
+    )
+    assert [(c.chapter_no, c.title) for c in b.outline.chapters] == [(3, "旧集")]
+    dumped = b.model_dump(mode="json")
+    assert "episodes" not in dumped["outline"]
+    assert dumped["outline"]["chapters"][0]["chapter_no"] == 3
 
 
 def test_api_parse_outline_endpoint(tmp_project, settings):
     c, ctx = _client(tmp_project, settings, [])
     try:
-        r = c.post("/api/bible/parse-outline", json={"text": "第1集《云门初启》 开篇。\n第2集《莫心初鸣》 继续。"})
+        r = c.post("/api/bible/parse-outline", json={"text": "第1章《云门初启》 开篇。\n第2章《莫心初鸣》 继续。"})
         assert r.status_code == 200, r.text
         d = r.json()
         assert d["count"] == 2
-        assert [e["ep_no"] for e in d["episodes"]] == [1, 2]
-        assert d["episodes"][0]["title"] == "云门初启"
+        assert [e["chapter_no"] for e in d["chapters"]] == [1, 2]
+        assert d["chapters"][0]["title"] == "云门初启"
     finally:
         ctx.close()
 

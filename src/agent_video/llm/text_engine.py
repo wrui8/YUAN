@@ -32,7 +32,7 @@ logger = logging.getLogger("agent_video.llm.text_engine")
 _BIBLE_CHAR_RE = re.compile(r"^- (?P<name>[^（(]+?)\s*[（(](?P<role>[^）)]*)[）)]：?(?P<body>.*)$")
 # memory.ContextBuilder 的其他角色卡: "[角色] 林深：定位=主角；外貌=..."
 _CARD_CHAR_RE = re.compile(r"^\[角色\]\s*(?P<name>[^：:]+)[：:](?P<body>.*)$")
-# 本集大纲要点: "- B1 男主在雨夜重逢..."
+# 本章大纲要点: "- B1 男主在雨夜重逢..."
 _BEAT_RE = re.compile(r"^- (?P<beat>B\d+)\s+\S")
 
 GLOBAL_KEY = "__global__"
@@ -103,7 +103,7 @@ def _lock_from_fields(name: str, body: str, role: str = "") -> CharacterLock:
 def parse_locks(context: str) -> Locks:
     """从 ContextBuilder 产出的上下文文本中解析角色设定锁与大纲要点编号。
 
-    只认【角色设定】/【本集大纲】段与 [角色] 行，避免把审校问题清单等
+    只认【角色设定】/【本章大纲】段与 [角色] 行，避免把审校问题清单等
     其他 "- xxx（yyy）" 列表行误当角色卡。
     """
     locks = Locks()
@@ -117,7 +117,7 @@ def parse_locks(context: str) -> Locks:
         if line.startswith("【"):
             if "角色设定" in line:
                 section = "characters"
-            elif "本集大纲" in line:
+            elif "本章大纲" in line or "本集大纲" in line:
                 section = "beats"
             else:
                 section = ""
@@ -227,7 +227,7 @@ def validate_and_fix(scenes: list[Scene], locks: Locks) -> ValidationResult:
         missing = [b for b in locks.beats if b.upper() not in covered]
         if missing:
             issues[GLOBAL_KEY] = [
-                "本集大纲要点未覆盖：" + "、".join(missing) + "（请补充/调整镜头，并在 covered_beats 中标注）"
+                "本章大纲要点未覆盖：" + "、".join(missing) + "（请补充/调整镜头，并在 covered_beats 中标注）"
             ]
     return ValidationResult(scenes, issues, fixed)
 
@@ -278,7 +278,7 @@ def _self_check_storyboard(locks: Locks) -> str:
         lines.append("1. 不新增设定外角色；dialogue 的 speaker 必须是本镜头 characters 中的角色名")
     if locks.beats:
         lines.append(
-            f"2. covered_beats 必须覆盖本集全部要点：{'、'.join(locks.beats)}（每个要点至少出现在一个镜头的 covered_beats 中）"
+            f"2. covered_beats 必须覆盖本章全部要点：{'、'.join(locks.beats)}（每个要点至少出现在一个镜头的 covered_beats 中）"
         )
     return "\n" + "\n".join(lines)
 
@@ -289,7 +289,7 @@ def _self_check_writer(locks: Locks) -> str:
         items.append("① 角色外貌/服饰/口癖与角色卡一致")
         items.append("② 未新增角色卡之外的具名角色")
     if locks.beats:
-        items.append(f"③ 本集大纲要点 {'、'.join(locks.beats)} 全部写到")
+        items.append(f"③ 本章大纲要点 {'、'.join(locks.beats)} 全部写到")
     if not items:
         return ""
     return "\n\n【输出前逐条自检】" + "；".join(items) + "。"
@@ -580,7 +580,7 @@ async def storyboard(
         if locks.beats and covered:
             missing = [b for b in locks.beats if b not in covered]
             if missing:
-                logger.warning("分块生成后本集大纲要点未覆盖: %s", missing)
+                logger.warning("分块生成后本章大纲要点未覆盖: %s", missing)
         return scenes
 
     chapter_user = chapter_text + _self_check_storyboard(locks)
@@ -605,7 +605,7 @@ async def review_chapter(
 ) -> dict[str, Any]:
     """章节正文审校（OOC/口癖/大纲要点/事实一致性），返回 ReviewReport 形状的 dict。"""
     system = CHAPTER_CRITIC_SYSTEM_PROMPT + (f"\n\n设定与大纲：\n{context}" if context else "")
-    user = f"本集概要：\n{summary}\n\n正文：\n{chapter_text[:8000]}"
+    user = f"本章概要：\n{summary}\n\n正文：\n{chapter_text[:8000]}"
     resp = await _chat_json(
         client,
         [
@@ -640,7 +640,7 @@ async def generate_chapter(
     """写正文：生成 → Critic 审校 → verdict=revise 带问题清单返工（最多 max_revise 轮）。"""
     locks = parse_locks(context)
     system = WRITER_SYSTEM_PROMPT + (f"\n\n人设与前情：\n{context}" if context else "")
-    user_base = f"请创作 {episode_id} 的正文。本集概要：\n{summary}{_self_check_writer(locks)}"
+    user_base = f"请创作 {episode_id} 的正文。本章概要：\n{summary}{_self_check_writer(locks)}"
 
     async def _write(ask: str) -> str:
         resp = await client.chat(
@@ -774,7 +774,7 @@ async def polish_text(
     system = POLISH_SYSTEM_PROMPT + (f"\n\n角色卡与设定：\n{context}" if context else "")
     user = (
         f"【修改要求】\n{instruction.strip()}\n\n"
-        + (f"【本集概要】\n{summary.strip()}\n\n" if summary.strip() else "")
+        + (f"【本章概要】\n{summary.strip()}\n\n" if summary.strip() else "")
         + f"【待润色文本】\n{text}"
     )
     resp = await _chat_json(

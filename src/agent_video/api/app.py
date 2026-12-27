@@ -92,8 +92,8 @@ class PolishBody(BaseModel):
 
 
 class BatchBody(BaseModel):
-    kind: str = "chapters"  # chapters=批量生成正文 / storyboard=批量生成分镜
-    ep_nos: list[int] | None = None
+    kind: str = "chapters"  # chapters=批量生成正文（按章）/ storyboard=批量生成分镜（按集）
+    chapter_nos: list[int] | None = None
 
 
 class ParseOutlineBody(BaseModel):
@@ -304,12 +304,12 @@ def create_app(ctx: AppContext) -> FastAPI:
 
     @app.post("/api/bible/parse-outline")
     async def parse_outline(body: ParseOutlineBody | None = None) -> dict[str, Any]:
-        """把「第N集《标题》正文…」文本拆成多集分集大纲（不落库，由前端确认后保存）。"""
-        from ..storage.bible import load_bible, parse_outline_episodes
+        """把「第N章《标题》正文…」（兼容第N集）文本拆成多章分章大纲（不落库，由前端确认后保存）。"""
+        from ..storage.bible import load_bible, parse_outline_chapters
 
         text = body.text if body is not None and body.text is not None else load_bible(ctx.paths).outline.overall
-        episodes = parse_outline_episodes(text or "")
-        return {"episodes": [e.model_dump(mode="json") for e in episodes], "count": len(episodes)}
+        chapters = parse_outline_chapters(text or "")
+        return {"chapters": [c.model_dump(mode="json") for c in chapters], "count": len(chapters)}
 
     # ------------------------------------------------------- 文模块：章节 API
     @app.get("/api/chapters")
@@ -446,9 +446,9 @@ def create_app(ctx: AppContext) -> FastAPI:
     # ------------------------------------------------------- 批量生成（大纲驱动）
     @app.get("/api/batch/plan")
     async def batch_plan() -> dict[str, Any]:
-        _, parsed_from_overall = supervisor.outline_episodes()
+        _, parsed_from_overall = supervisor.outline_chapters()
         return {
-            "episodes": supervisor.batch_plan(),
+            "chapters": supervisor.batch_plan(),
             "running_job": supervisor.latest_batch_job(running_only=True),
             "outline_parsed_from_overall": parsed_from_overall,
         }
@@ -465,7 +465,7 @@ def create_app(ctx: AppContext) -> FastAPI:
     @app.post("/api/batch")
     async def start_batch(body: BatchBody) -> dict[str, Any]:
         try:
-            return await supervisor.start_batch(body.kind, body.ep_nos)
+            return await supervisor.start_batch(body.kind, body.chapter_nos)
         except Exception as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 

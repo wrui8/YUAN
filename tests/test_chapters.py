@@ -290,15 +290,15 @@ async def test_batch_auto_parses_outline_from_overall(tmp_project, settings):
                 {
                     "title": "测试",
                     "outline": {
-                        "overall": "第1集《云门初启》 林深入门。\n第2集《莫心初鸣》 莫心觉醒。",
-                        "episodes": [{"ep_no": 1, "title": "", "summary": ""}],
+                        "overall": "第1章《云门初启》 林深入门。\n第2章《莫心初鸣》 莫心觉醒。",
+                        "chapters": [{"chapter_no": 1, "title": "", "summary": ""}],
                     },
                 }
             ),
         )
-        eps, parsed = sup.outline_episodes()
-        assert parsed is True and [e.ep_no for e in eps] == [1, 2]
-        assert [p["ep_no"] for p in sup.batch_plan()] == [1, 2]
+        chs, parsed = sup.outline_chapters()
+        assert parsed is True and [c.chapter_no for c in chs] == [1, 2]
+        assert [p["chapter_no"] for p in sup.batch_plan()] == [1, 2]
         job = await sup.start_batch("chapters", [1, 2])
         for _ in range(200):
             job = sup.get_batch_job(job["job_id"])
@@ -307,7 +307,7 @@ async def test_batch_auto_parses_outline_from_overall(tmp_project, settings):
             await asyncio.sleep(0.02)
         assert job["status"] == "done" and job["done"] == 2, job
         saved = load_bible(ctx.paths)
-        assert [(e.ep_no, e.title) for e in saved.outline.episodes] == [(1, "云门初启"), (2, "莫心初鸣")]
+        assert [(c.chapter_no, c.title) for c in saved.outline.chapters] == [(1, "云门初启"), (2, "莫心初鸣")]
         chapters = ctx.repo.list_chapters(settings.project_name)
         assert len(chapters) == 2 and chapters[0]["title"] == "云门初启"
     finally:
@@ -339,16 +339,16 @@ async def test_batch_generate_chapters_and_resume(tmp_project, settings):
                 {
                     "title": "测试",
                     "outline": {
-                        "episodes": [
-                            {"ep_no": 1, "title": "第一集", "summary": "第一集概要"},
-                            {"ep_no": 2, "title": "第二集", "summary": "第二集概要"},
+                        "chapters": [
+                            {"chapter_no": 1, "title": "第一章", "summary": "第一章概要"},
+                            {"chapter_no": 2, "title": "第二章", "summary": "第二章概要"},
                         ]
                     },
                 }
             ),
         )
         plan = sup.batch_plan()
-        assert [p["ep_no"] for p in plan] == [1, 2]
+        assert [p["chapter_no"] for p in plan] == [1, 2]
         assert all(not p["has_text"] for p in plan)
         job = await sup.start_batch("chapters", [1, 2])
         assert job["status"] == "running"
@@ -362,7 +362,7 @@ async def test_batch_generate_chapters_and_resume(tmp_project, settings):
         chapters = ctx.repo.list_chapters(settings.project_name)
         assert [c["chapter_no"] for c in chapters] == [1, 2]
         assert chapters[0]["text"] == "第一章生成的正文。"
-        assert chapters[1]["title"] == "第二集"
+        assert chapters[1]["title"] == "第二章"
         # 断点续跑：再跑一次全部跳过
         job2 = await sup.start_batch("chapters", [1, 2])
         assert job2["status"] == "done" and job2["skipped"] == 2
@@ -394,16 +394,16 @@ async def test_batch_generate_storyboard(tmp_project, settings):
                 {
                     "title": "测试",
                     "outline": {
-                        "episodes": [
-                            {"ep_no": 1, "title": "第一集", "summary": "概要一"},
-                            {"ep_no": 2, "title": "第二集", "summary": "概要二"},
+                        "chapters": [
+                            {"chapter_no": 1, "title": "第一章", "summary": "概要一"},
+                            {"chapter_no": 2, "title": "第二章", "summary": "概要二"},
                         ]
                     },
                 }
             ),
         )
-        await sup.create_chapter("ch01", chapter_no=1, title="第一集", summary="概要一", text="第一章正文", generate=False)
-        await sup.create_chapter("ch02", chapter_no=2, title="第二集", summary="概要二", text="第二章正文", generate=False)
+        await sup.create_chapter("ch01", chapter_no=1, title="第一章", summary="概要一", text="第一章正文", generate=False)
+        await sup.create_chapter("ch02", chapter_no=2, title="第二章", summary="概要二", text="第二章正文", generate=False)
         job = await sup.start_batch("storyboard", [1, 2])
         for _ in range(200):
             job = sup.get_batch_job(job["job_id"])

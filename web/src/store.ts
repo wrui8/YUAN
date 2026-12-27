@@ -8,7 +8,7 @@ export interface BatchProgress {
   done: number;
   failed: number;
   skipped: number;
-  current_ep: number | null;
+  current_no: number | null;
   message?: string;
 }
 

@@ -15,7 +15,7 @@ const continuing = ref(false);
 const sbBusy = ref(false);
 const localElapsed = ref(0);
 let localTimer: number | null = null;
-const bibleEpisodes = ref<any[]>([]);
+const bibleChapters = ref<any[]>([]);
 const createForm = reactive({ chapter_id: "", title: "", summary: "", text: "", generate: false });
 const sbForm = reactive({ episode_id: "", summary: "", part_no: "1", range_start: "", range_end: "" });
 const textRef = ref<HTMLTextAreaElement | null>(null);
@@ -64,7 +64,7 @@ let batchTimer: number | null = null;
 const batchRunning = computed(() => batchJob.value?.status === "running");
 const jobItems = computed(() => {
   const m: Record<number, any> = {};
-  for (const it of batchJob.value?.items || []) m[it.ep_no] = it;
+  for (const it of batchJob.value?.items || []) m[it.chapter_no] = it;
   return m;
 });
 const failedItems = computed(() => (batchJob.value?.items || []).filter((i: any) => i.status === "failed"));
@@ -77,11 +77,11 @@ const allSelected = computed(
   () => batchPlan.value.length > 0 && selectedEps.value.length === batchPlan.value.length,
 );
 
-function pickOutline(epNo: string) {
-  const ep = bibleEpisodes.value.find((e: any) => String(e.ep_no) === epNo);
-  if (!ep) return;
-  if (ep.title) createForm.title = ep.title;
-  if (ep.summary) createForm.summary = ep.summary;
+function pickOutline(chapterNo: string) {
+  const ch = bibleChapters.value.find((c: any) => String(c.chapter_no) === chapterNo);
+  if (!ch) return;
+  if (ch.title) createForm.title = ch.title;
+  if (ch.summary) createForm.summary = ch.summary;
 }
 
 async function loadList() {
@@ -263,16 +263,16 @@ function discardPolish() {
   toast("已放弃本次润色", "info");
 }
 
-// ---- 按大纲批量生成 ----
+// ---- 按分章大纲批量生成 ----
 async function loadBatchPlan() {
   try {
     const r = await api("/api/batch/plan");
-    batchPlan.value = r.episodes || [];
+    batchPlan.value = r.chapters || [];
     outlineAutoParsed.value = !!r.outline_parsed_from_overall;
-    const valid = new Set(batchPlan.value.map((p: any) => p.ep_no));
+    const valid = new Set(batchPlan.value.map((p: any) => p.chapter_no));
     selectedEps.value = selectedEps.value.filter((n) => valid.has(n));
     if (!selectedEps.value.length) {
-      selectedEps.value = batchPlan.value.filter((p: any) => !p.has_text).map((p: any) => p.ep_no);
+      selectedEps.value = batchPlan.value.filter((p: any) => !p.has_text).map((p: any) => p.chapter_no);
     }
     if (r.running_job) {
       batchJob.value = r.running_job;
@@ -284,30 +284,30 @@ async function loadBatchPlan() {
 }
 
 function toggleAll() {
-  selectedEps.value = allSelected.value ? [] : batchPlan.value.map((p: any) => p.ep_no);
+  selectedEps.value = allSelected.value ? [] : batchPlan.value.map((p: any) => p.chapter_no);
 }
 
 async function startBatch(kind: "chapters" | "storyboard") {
   if (batchStarting.value) return;
   if (!selectedEps.value.length) {
-    toast("请先勾选要处理的集", "warn");
+    toast("请先勾选要处理的章", "warn");
     return;
   }
   batchStarting.value = true;
   try {
-    const job = await post("/api/batch", { kind, ep_nos: selectedEps.value });
+    const job = await post("/api/batch", { kind, chapter_nos: selectedEps.value });
     batchJob.value = job;
     if (job.status === "running") {
       const pending = (job.items || []).filter((i: any) => i.status === "pending").length;
       toast(
         kind === "chapters"
-          ? `已开始批量生成正文（${pending} 集），在下方查看进度`
+          ? `已开始批量生成正文（${pending} 章），在下方查看进度`
           : `已开始批量生成分镜（${pending} 集），在下方查看进度`,
         "info",
       );
       startBatchPolling(job.job_id);
     } else {
-      toast(job.message || "所选分集均已处理过", "info");
+      toast(job.message || "所选范围均已处理过", "info");
     }
     await loadBatchPlan();
   } catch (e: any) {
@@ -351,14 +351,23 @@ async function stopBatch() {
   if (!batchJob.value || batchJob.value.status !== "running") return;
   try {
     batchJob.value = await post(`/api/batch/${batchJob.value.job_id}/stop`);
-    toast("已请求停止：当前集完成后停止，其余保持待处理", "warn");
+    toast(batchJob.value.message || "已请求停止：当前项完成后停止，其余保持待处理", "warn");
   } catch (e: any) {
     toast(e, "err");
   }
 }
 
-function jobItem(epNo: number): any {
-  return jobItems.value[epNo];
+function jobItem(chapterNo: number): any {
+  return jobItems.value[chapterNo];
+}
+
+function jobProgressTitle(job: any): string {
+  if (!job) return "";
+  if (job.status !== "running") return job.message || "";
+  if (!job.current_no) return "准备中…";
+  return job.kind === "chapters"
+    ? `第 ${job.current_no} 章处理中…`
+    : `第 ${job.current_no} 集分镜处理中…`;
 }
 
 function jobStatusText(item: any): { text: string; cls: string } {
@@ -387,7 +396,7 @@ onMounted(() => {
   loadBatchPlan();
   api("/api/bible")
     .then((b) => {
-      bibleEpisodes.value = b.outline?.episodes || [];
+      bibleChapters.value = b.outline?.chapters || [];
     })
     .catch(() => {});
 });
@@ -430,20 +439,20 @@ onUnmounted(() => {
       <span v-if="!chapters.length" class="muted">暂无章节，点击「新建章」或下方「批量生成正文」开始</span>
     </div>
     <div class="muted" style="margin-top: 8px">
-      提示：世界观 / 角色 / 分集大纲请先在「框架」Tab 搭好，会自动作为上下文注入章节与分镜生成。
+      提示：世界观 / 角色 / 分章大纲请先在「框架」Tab 搭好，会自动作为上下文注入章节与分镜生成。
     </div>
 
     <div v-if="showCreate" style="margin-top: 14px">
       <div class="row">
         <select
-          v-if="bibleEpisodes.length"
+          v-if="bibleChapters.length"
           class="input"
           style="width: 220px"
           @change="(e: any) => pickOutline(e.target.value)"
         >
-          <option value="">从分集大纲预填…</option>
-          <option v-for="ep in bibleEpisodes" :key="ep.ep_no" :value="ep.ep_no">
-            第{{ ep.ep_no }}集 {{ ep.title }}
+          <option value="">从分章大纲预填…</option>
+          <option v-for="ch in bibleChapters" :key="ch.chapter_no" :value="ch.chapter_no">
+            第{{ ch.chapter_no }}章 {{ ch.title }}
           </option>
         </select>
         <input class="input" style="width: 170px" v-model="createForm.chapter_id" placeholder="章ID（可空，自动 chNN）" />
@@ -545,16 +554,16 @@ onUnmounted(() => {
 
   <div class="panel">
     <div class="row" style="margin-bottom: 10px">
-      <strong>按分集大纲批量生成</strong>
+      <strong>按分章大纲批量生成</strong>
       <button class="btn small" :disabled="batchRunning" @click="loadBatchPlan">刷新列表</button>
-      <span class="muted">按「框架 → 分集大纲」逐集处理；已有正文/分镜的集自动跳过，再点一次只补缺的（断点续跑）</span>
+      <span class="muted">按「框架 → 分章大纲」逐章处理；已有正文/分镜的自动跳过，再点一次只补缺的（断点续跑）</span>
     </div>
     <div v-if="!batchPlan.length" class="muted">
-      框架里还没有分集大纲：先到「框架」Tab 填写分集大纲（或在「总大纲」里按「第1集《标题》概要…」逐集粘贴），再回来这里批量生成。
+      框架里还没有分章大纲：先到「框架」Tab 填写分章大纲（或在「总大纲」里按「第1章《标题》概要…」逐章粘贴），再回来这里批量生成。
     </div>
     <template v-else>
       <div v-if="outlineAutoParsed" class="muted" style="margin-bottom: 8px; color: var(--amber)">
-        分集大纲列表为空，已自动从「总大纲」识别出 {{ batchPlan.length }} 集（首次点批量生成时会自动写入分集大纲）。也可先到「框架」Tab 点「从总大纲拆成多集」检查后保存。
+        分章大纲列表为空，已自动从「总大纲」识别出 {{ batchPlan.length }} 章（首次点批量生成时会自动写入分章大纲）。也可先到「框架」Tab 点「从总大纲拆成多章」检查后保存。
       </div>
       <table>
         <thead>
@@ -562,19 +571,19 @@ onUnmounted(() => {
             <th style="width: 34px">
               <input type="checkbox" :checked="allSelected" :disabled="batchRunning" @change="toggleAll" />
             </th>
-            <th>集</th>
-            <th>标题</th>
+            <th>章</th>
+            <th>章标题</th>
             <th>正文</th>
-            <th>分镜</th>
+            <th>分镜（对应集）</th>
             <th v-if="batchJob">任务状态</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="p in batchPlan" :key="p.ep_no">
+          <tr v-for="p in batchPlan" :key="p.chapter_no">
             <td>
-              <input type="checkbox" :value="p.ep_no" v-model="selectedEps" :disabled="batchRunning" />
+              <input type="checkbox" :value="p.chapter_no" v-model="selectedEps" :disabled="batchRunning" />
             </td>
-            <td>{{ p.episode_id }}</td>
+            <td>第 {{ p.chapter_no }} 章</td>
             <td>{{ p.title || "（未命名）" }}</td>
             <td>
               <span class="tag" :class="p.has_text ? 'green' : 'gray'">
@@ -582,11 +591,12 @@ onUnmounted(() => {
               </span>
             </td>
             <td>
-              <span class="tag" :class="p.has_scenes ? 'blue' : 'gray'">{{ p.has_scenes ? "已有" : "无" }}</span>
+              <span class="muted" style="font-size: 12px; margin-right: 4px">{{ p.episode_id }}</span>
+              <span class="tag" :class="p.has_scenes ? 'blue' : 'gray'">{{ p.has_scenes ? "已有分镜" : "无" }}</span>
             </td>
             <td v-if="batchJob">
-              <span v-if="jobItem(p.ep_no)" class="tag" :class="jobStatusText(jobItem(p.ep_no)).cls">
-                {{ jobStatusText(jobItem(p.ep_no)).text }}
+              <span v-if="jobItem(p.chapter_no)" class="tag" :class="jobStatusText(jobItem(p.chapter_no)).cls">
+                {{ jobStatusText(jobItem(p.chapter_no)).text }}
               </span>
             </td>
           </tr>
@@ -598,14 +608,14 @@ onUnmounted(() => {
           :disabled="batchRunning || batchStarting || !selectedEps.length"
           @click="startBatch('chapters')"
         >
-          {{ batchStarting ? "提交中…" : `批量生成正文（${selectedEps.length}）` }}
+          {{ batchStarting ? "提交中…" : `批量生成正文（${selectedEps.length} 章）` }}
         </button>
         <button
           class="btn small"
           :disabled="batchRunning || batchStarting || !selectedEps.length"
           @click="startBatch('storyboard')"
         >
-          批量生成分镜（{{ selectedEps.length }}）
+          批量生成分镜（{{ selectedEps.length }} 集）
         </button>
         <button v-if="batchRunning" class="btn ghost small" @click="stopBatch">停止</button>
         <span class="muted">正文与分镜分开跑：建议先出正文、审一遍/润色，再批量出分镜</span>
@@ -613,14 +623,7 @@ onUnmounted(() => {
       <div v-if="batchJob" style="margin-top: 12px">
         <div class="row">
           <strong>
-            {{ batchJob.kind === "chapters" ? "批量正文" : "批量分镜" }}：
-            {{
-              batchJob.status === "running"
-                ? batchJob.current_ep
-                  ? `第 ${batchJob.current_ep} 集处理中…`
-                  : "准备中…"
-                : batchJob.message
-            }}
+            {{ batchJob.kind === "chapters" ? "批量正文" : "批量分镜" }}：{{ jobProgressTitle(batchJob) }}
           </strong>
           <span class="tag" :class="jobStatusClass(batchJob.status)">{{ jobStatusLabel(batchJob.status) }}</span>
           <span class="muted">
@@ -630,11 +633,12 @@ onUnmounted(() => {
         <div class="progress"><i :style="{ width: batchPercent + '%' }"></i></div>
         <div
           v-for="it in failedItems"
-          :key="it.ep_no"
+          :key="it.chapter_no"
           class="muted"
           style="color: #fda4af; font-size: 12px; margin-top: 4px"
         >
-          第 {{ it.ep_no }} 集（{{ it.episode_id }}）失败：{{ it.error }}
+          <template v-if="batchJob.kind === 'chapters'">第 {{ it.chapter_no }} 章失败：{{ it.error }}</template>
+          <template v-else>第 {{ it.chapter_no }} 集（{{ it.episode_id }}）失败：{{ it.error }}</template>
         </div>
       </div>
     </template>

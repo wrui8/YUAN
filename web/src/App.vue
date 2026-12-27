@@ -27,7 +27,13 @@ const dockItems = computed(() => {
       key: "batch",
       title: b.kind === "chapters" ? "批量生成正文" : "批量生成分镜",
       sub:
-        `${b.current_ep ? `第 ${b.current_ep} 集生成中` : "准备中"} · 完成 ${b.done} / 共 ${b.total}` +
+        `${
+          b.current_no
+            ? b.kind === "chapters"
+              ? `第 ${b.current_no} 章生成中`
+              : `第 ${b.current_no} 集分镜处理中`
+            : "准备中"
+        } · 完成 ${b.done} / 共 ${b.total}` +
         (b.failed ? ` · 失败 ${b.failed}` : "") +
         (b.skipped ? ` · 跳过 ${b.skipped}` : ""),
       percent: b.total ? Math.round(((b.done + b.failed + b.skipped) / b.total) * 100) : null,

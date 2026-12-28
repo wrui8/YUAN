@@ -651,7 +651,7 @@ async def generate_chapter(
             task_id=task_id,
             stage="TEXT",
             temperature=0.7,
-            max_tokens=4096,
+            max_tokens=8192,
         )
         text = (resp.content or "").strip()
         if not text:
